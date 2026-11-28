@@ -111,8 +111,8 @@ DESCRIPTION = f"""\
 고민 분류:
 {chr(10).join(f"- {cid}: {text}" for cid, text in CONCERN_GUIDE.items())}
 어느 분류에도 맞지 않는 고민(예: 탈모, 점·문신 제거, 체형)은 지어내 분류하지 말고 'unsupported'로 넣는다.
-결과를 받은 뒤: 후보를 고른 이유와 제외된 시술의 이유를 먼저 짧게 설명하고, 첫 번째 후보(사용자가 고르면 그것)로
-search_clinics를 같은 max_downtime_days·avoid_needle로 부른다.
+결과를 받은 뒤: 답을 쓰기 전에 첫 번째 후보(사용자가 고르면 그것)로 search_clinics를 같은 max_downtime_days·avoid_needle로
+바로 부른다. 후보를 고른 이유와 제외된 시술의 이유는 검색 결과를 받은 뒤 답변에 병원과 함께 쓴다.
 쓰면 안 되는 경우: 사용자가 시술명을 이미 말했을 때(바로 search_clinics), 고민을 아직 모를 때, 회복 기간을
 며칠까지 둘 수 있는지(여행자는 귀국까지 남은 날)를 모를 때. 모르면 부르지 말고 질문 묶음으로 먼저 묻는다.
 사용자가 회복 기간은 상관없다고 했으면 max_downtime_days를 null로 두고 부른다."""
@@ -150,6 +150,12 @@ def recommend_treatments(
             f"needle: {'yes' if c.menu.uses_needle else 'no'}"
             for i, c in enumerate(plan.candidates, start=1)
         ]
+        # 응답 칸을 쓰면 턴이 끝나므로, 설명을 먼저 쓰지 말고 검색부터 하게 한다(이슈 #105).
+        lines.append(
+            "Next: call search_clinics now with the first candidate (or the one the user chose) and the "
+            "same max_downtime_days and avoid_needle, before writing your reply. Explain the candidates "
+            "and exclusions in answer together with the clinics."
+        )
     else:
         lines.append(
             "No treatment fits these conditions. Tell the user which condition excluded each one "
