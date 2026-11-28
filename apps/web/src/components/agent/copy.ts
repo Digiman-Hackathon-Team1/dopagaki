@@ -27,6 +27,16 @@ export const copy = {
     consultNote: '이름·연락처는 적지 마세요',
     restart: '새 상담 시작',
     memoryButton: '기억한 조건',
+    // 답변 글이 오기 전, 도파가 부르기 시작한 도구 단계(stream progress, #107)에 맞춰 보여 주는 상태 문구
+    progress: {
+      location: '도파가 말씀하신 위치 콕 찍는 중…',
+      treatments: '도파가 고민에 맞는 시술 골라 보는 중…',
+      jp_match: '도파가 일본 시술명 한국 이름 찾는 중…',
+      clinics: '도파가 일본보다 싼 병원 고르는 중…',
+      bundle: '도파가 한 병원 묶음 합계 비교하는 중…',
+      plan: '도파가 회복 기간 맞춰 일정 짜는 중…',
+      booking: '도파가 예약 방법 챙기는 중…',
+    },
     memory: {
       title: '기억한 조건',
       close: '닫기',
@@ -86,6 +96,15 @@ export const copy = {
     consultNote: '名前や連絡先は書かないでね',
     restart: '最初から相談する',
     memoryButton: '覚えている条件',
+    progress: {
+      location: 'ドパが場所をチェック中…',
+      treatments: 'ドパがお悩みに合う施術を選定中…',
+      jp_match: 'ドパが韓国での施術名を照合中…',
+      clinics: 'ドパが日本より安い院を厳選中…',
+      bundle: 'ドパが1院まとめての合計を比較中…',
+      plan: 'ドパが回復期間を見て日程作成中…',
+      booking: 'ドパが予約方法を準備中…',
+    },
     memory: {
       title: '覚えている条件',
       close: '閉じる',
