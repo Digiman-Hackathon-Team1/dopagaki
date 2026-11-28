@@ -8,14 +8,20 @@ from uuid import uuid4
 import pytest
 from agent_fakes import FailingChatModel, fake_model, reply_message, tool_call
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, AIMessageChunk
 from langgraph.checkpoint.memory import InMemorySaver
 
 from api.agent import service as agent_service
 from api.agent.config import AgentSettings, get_settings
 from api.agent.graph import build_graph
 from api.agent.schemas import ProgressStage
-from api.agent.service import FALLBACK_ANSWER, TOOL_STAGES, DailyUsage, get_agent
+from api.agent.service import (
+    FALLBACK_ANSWER,
+    TOOL_STAGES,
+    DailyUsage,
+    _ProgressStream,
+    get_agent,
+)
 from api.agent.tools import TOOLS
 from api.main import app
 
@@ -149,6 +155,61 @@ def test_stream_sends_each_stage_once_in_order(client: TestClient) -> None:
     events = stream(client, "홍대랑 강남역 근처 하이후")
 
     assert progress(events) == ["location", "jp_match"]
+
+
+def test_stream_sends_progress_once_across_steps_and_before_fallback(
+    client: TestClient,
+) -> None:
+    """같은 도구를 다음 단계에서 다시 불러도 한 번만 오고, 그 뒤 LLM이 실패해도 마지막은 시세표 안내 done이다."""
+    model = fake_model(
+        tool_call("resolve_location", {"query": "홍대"}, "c1"),
+        tool_call("resolve_location", {"query": "강남역"}, "c2"),
+    )
+    use_graph(build_graph(model, tools=TOOLS, checkpointer=InMemorySaver()))
+
+    events = stream(client, "홍대랑 강남역")
+
+    # 세 번째 호출은 응답이 남아 있지 않아 실패한다.
+    assert progress(events) == ["location"]
+    assert events[-1]["type"] == "done"
+    assert events[-1]["response"]["fallback"] is not None
+
+
+def test_progress_reads_tool_name_from_first_chunk_only() -> None:
+    """실제 Claude 스트림은 도구 이름을 첫 조각에만 싣고, 입력은 이름 없는 조각으로 이어 보낸다.
+    한 메시지에서 서로 다른 도구를 같이 부르면 부른 순서대로 단계를 알린다."""
+    chunks = [
+        AIMessageChunk(
+            content="",
+            tool_call_chunks=[
+                {"name": "resolve_location", "args": "", "id": "c1", "index": 0}
+            ],
+        ),
+        AIMessageChunk(
+            content="",
+            tool_call_chunks=[
+                {"name": None, "args": '{"query": "홍대"}', "id": None, "index": 0}
+            ],
+        ),
+        AIMessageChunk(
+            content="",
+            tool_call_chunks=[
+                {"name": "search_clinics", "args": "", "id": "c2", "index": 1}
+            ],
+        ),
+        AIMessageChunk(
+            content="",
+            tool_call_chunks=[
+                {"name": None, "args": '{"menu_id": "x"}', "id": None, "index": 1}
+            ],
+        ),
+    ]
+    tracker = _ProgressStream()
+
+    assert [stage for c in chunks for stage in tracker.feed(c)] == [
+        "location",
+        "clinics",
+    ]
 
 
 def test_stream_without_tools_sends_no_progress(client: TestClient) -> None:
