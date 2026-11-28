@@ -108,7 +108,7 @@ OpenAPI 타입은 컴파일 시점 검사다. 요청 검증은 서버의 Pydanti
 ### 응답 스트리밍
 
 - SSE는 직접 구현하지 않는다. FastAPI 내장 `fastapi.sse.EventSourceResponse`(`response_class`)를 쓰고, LLM 토큰은 LangGraph `stream(stream_mode="messages")`로 받는다.
-- 이벤트는 `type`으로 구분하는 Pydantic 모델이다(`start` → `delta` 0개 이상 → `done`). `done`에는 일반 응답과 같은 모델을 담는다. 실패는 HTTP 오류가 아니라 `done`의 시세표 안내(fallback)로 보낸다.
+- 이벤트는 `type`으로 구분하는 Pydantic 모델이다(`start` → `progress`·`delta` 0개 이상 → `done`). `progress`는 Claude가 부르기 시작한 도구의 단계만 보내고, 문구는 web이 화면 언어로 고른다(#107). `done`에는 일반 응답과 같은 모델을 담는다. 실패는 HTTP 오류가 아니라 `done`의 시세표 안내(fallback)로 보낸다.
 - 금액 검증은 스트림에도 적용한다. 도구 결과에 없는 금액이 든 문장은 `delta`로 나가지 않는다.
 
 ### 병원·가격 데이터

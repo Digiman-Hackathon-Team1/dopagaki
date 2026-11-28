@@ -2,17 +2,20 @@
 
 import json
 from collections.abc import Iterator
+from typing import get_args
 from uuid import uuid4
 
 import pytest
 from agent_fakes import FailingChatModel, fake_model, reply_message, tool_call
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from api.agent import service as agent_service
 from api.agent.config import AgentSettings, get_settings
 from api.agent.graph import build_graph
-from api.agent.service import FALLBACK_ANSWER, DailyUsage, get_agent
+from api.agent.schemas import ProgressStage
+from api.agent.service import FALLBACK_ANSWER, TOOL_STAGES, DailyUsage, get_agent
 from api.agent.tools import TOOLS
 from api.main import app
 
@@ -103,6 +106,72 @@ def test_stream_skips_tool_call_steps(client: TestClient) -> None:
 
     assert deltas(events) == "강남역 근처로 찾았어요. 원하는 시술을 알려 주세요."
     assert events[-1]["response"]["answer"] == deltas(events)
+
+
+def progress(events: list[dict]) -> list[str]:
+    return [e["stage"] for e in events if e["type"] == "progress"]
+
+
+def test_stream_sends_tool_progress_before_answer(client: TestClient) -> None:
+    """도구를 부르기 시작하면 그 단계를 답변 글보다 먼저 알린다(#107)."""
+    model = fake_model(
+        tool_call("resolve_location", {"query": "강남역"}),
+        reply_message("강남역 근처로 찾았어요. 원하는 시술을 알려 주세요."),
+    )
+    use_graph(build_graph(model, tools=TOOLS, checkpointer=InMemorySaver()))
+
+    events = stream(client, "강남역 근처")
+
+    types = [e["type"] for e in events]
+    assert types[0] == "start"
+    assert types[1] == "progress"
+    assert "delta" in types and types.index("progress") < types.index("delta")
+    assert types[-1] == "done"
+    assert progress(events) == ["location"]
+
+
+def test_stream_sends_each_stage_once_in_order(client: TestClient) -> None:
+    """같은 도구를 한 번에 여러 번 불러도 한 번만, 단계가 바뀌면 바뀐 순서대로 알린다."""
+    twice = AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "resolve_location", "args": {"query": "홍대"}, "id": "c1"},
+            {"name": "resolve_location", "args": {"query": "강남역"}, "id": "c2"},
+        ],
+    )
+    model = fake_model(
+        twice,
+        tool_call("match_jp_treatment", {"query": "ハイフ"}, "c3"),
+        reply_message("찾았어요."),
+    )
+    use_graph(build_graph(model, tools=TOOLS, checkpointer=InMemorySaver()))
+
+    events = stream(client, "홍대랑 강남역 근처 하이후")
+
+    assert progress(events) == ["location", "jp_match"]
+
+
+def test_stream_without_tools_sends_no_progress(client: TestClient) -> None:
+    """도구를 부르지 않는 턴(인사, 안전 정지)에는 진행 단계를 보내지 않는다."""
+    use_graph(
+        build_graph(
+            fake_model(
+                reply_message("안녕하세요."),
+                reply_message("지금은 권하지 않아요.", safety_stop=True),
+            ),
+            tools=TOOLS,
+            checkpointer=InMemorySaver(),
+        )
+    )
+
+    assert progress(stream(client)) == []
+    assert progress(stream(client, "임신 중인데 리쥬란 싼 곳")) == []
+
+
+def test_every_tool_has_a_progress_stage() -> None:
+    """도구를 더하고 단계를 빠뜨리면 화면에 진행 문구가 안 바뀐다. 단계 값은 모두 쓰인다."""
+    assert set(TOOL_STAGES) == {tool.name for tool in TOOLS}
+    assert set(TOOL_STAGES.values()) == set(get_args(ProgressStage))
 
 
 def test_stream_holds_back_sentences_with_unknown_amounts(client: TestClient) -> None:

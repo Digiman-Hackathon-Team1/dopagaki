@@ -49,11 +49,13 @@ from api.agent.schemas import (
     ChatStreamDelta,
     ChatStreamDone,
     ChatStreamEvent,
+    ChatStreamProgress,
     ChatStreamStart,
     FallbackReason,
     Lang,
     ProfileBudgetResponse,
     ProfileLocation,
+    ProgressStage,
     ThreadHistory,
     ThreadTurn,
     UserProfileResponse,
@@ -391,9 +393,9 @@ class ChatService:
     def _stream(self, body: ChatRequest) -> Generator[ChatStreamEvent, None, None]:
         """chat과 같은 순서로 처리하되, 답변 글을 만들어지는 대로 보낸다.
 
-        start → delta(0개 이상) → done 순서다. done의 응답은 chat과 같고, 화면은 이어 붙인 답변을
-        done의 answer로 바꾼다. 답변은 finalize가 금액을 거르기 전의 글이므로, 문장·줄이 끝날 때마다
-        같은 규칙(`drop_unknown_amounts`)으로 걸러 지금까지 보낸 글 뒤에 이어지는 부분만 보낸다.
+        start → progress·delta(0개 이상) → done 순서다. progress는 도구를 부르기 시작할 때 그 단계를
+        알린다. done의 응답은 chat과 같고, 화면은 이어 붙인 답변을 done의 answer로 바꾼다. 답변은
+        finalize가 금액을 거르기 전의 글이므로, 문장·줄이 끝날 때마다 같은 규칙(`drop_unknown_amounts`)으로 걸러 지금까지 보낸 글 뒤에 이어지는 부분만 보낸다.
 
         start는 대화 잠금을 기다리기 전에 보낸다. 잠금은 done을 보낸 뒤 풀고, 연결이 끊기면 요청이 끝날 때
         `close`가 스트림을 닫아 푼다.
@@ -417,6 +419,7 @@ class ChatService:
             yield ChatStreamDone(type="done", response=turn.early)
             return
         answers = _AnswerStream(lambda: self._known_amounts(turn.config))
+        progress = _ProgressStream()
         try:
             for chunk, meta in self._agent.stream(
                 self._input(body, turn.lang), turn.config, stream_mode="messages"
@@ -425,6 +428,8 @@ class ChatService:
                     chunk, AIMessageChunk
                 ):
                     continue
+                for stage in progress.feed(chunk):
+                    yield ChatStreamProgress(type="progress", stage=stage)
                 if text := answers.feed(chunk):
                     yield ChatStreamDelta(type="delta", text=text)
             state = self._agent.get_state(turn.config).values
@@ -692,6 +697,38 @@ class _AnswerStream:
             return ""
         text, self._sent = screened[len(self._sent) :], screened
         return text
+
+
+# 도구 이름 → 화면에 알릴 진행 단계(#107). 도구를 더하면 여기에도 더한다(테스트가 빠진 도구를 잡는다).
+TOOL_STAGES: dict[str, ProgressStage] = {
+    "resolve_location": "location",
+    "recommend_treatments": "treatments",
+    "match_jp_treatment": "jp_match",
+    "search_clinics": "clinics",
+    "search_bundle": "bundle",
+    "plan_trip": "plan",
+    "get_booking_options": "booking",
+}
+
+
+class _ProgressStream:
+    """LLM 출력 조각에서 부르기 시작한 도구를 찾아, 새로 알릴 진행 단계를 돌려준다.
+
+    도구 이름은 도구 호출의 첫 조각(`tool_call_chunks`의 name)에만 온다. 바로 앞에 알린 단계와 같으면
+    다시 알리지 않는다(같은 도구를 한 번에 여러 번 부르는 비교 질문 등).
+    """
+
+    def __init__(self) -> None:
+        self._last: ProgressStage | None = None
+
+    def feed(self, chunk: AIMessageChunk) -> list[ProgressStage]:
+        stages = []
+        for call in chunk.tool_call_chunks:
+            stage = TOOL_STAGES.get(call.get("name") or "")
+            if stage is not None and stage != self._last:
+                stages.append(stage)
+                self._last = stage
+        return stages
 
 
 def get_chat_service(
