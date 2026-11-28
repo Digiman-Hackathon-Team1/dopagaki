@@ -32,7 +32,7 @@ export interface paths {
         put?: never;
         /**
          * Stream Agent Chat
-         * @description `/chat`과 같은 처리를 SSE로 보낸다. start → delta(답변 글, 0개 이상) → done(응답 전체).
+         * @description `/chat`과 같은 처리를 SSE로 보낸다. start → progress(도구 단계)·delta(답변 글) 0개 이상 → done(응답 전체).
          */
         post: operations["streamAgentChat"];
         delete?: never;
@@ -571,6 +571,23 @@ export interface components {
             type: "done";
             /** @description 최종 응답. 화면은 delta로 이어 붙인 답변을 response.answer로 바꾼다. 시세표 안내(fallback)도 이 이벤트로 온다 */
             response: components["schemas"]["ChatResponse"];
+        };
+        /**
+         * ChatStreamProgress
+         * @description Claude가 도구를 부르기 시작했다는 알림. 답변 글이 오기 전 기다리는 동안 화면 상태 문구를 바꾸는 데 쓴다.
+         */
+        ChatStreamProgress: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "progress";
+            /**
+             * Stage
+             * @description 부르기 시작한 도구의 단계. 문구는 보내지 않으므로 화면이 화면 언어로 고른다. 같은 단계가 이어지면 한 번만 오고, 도구를 부르지 않는 턴(안전 정지 등)에는 오지 않는다
+             * @enum {string}
+             */
+            stage: "location" | "treatments" | "jp_match" | "clinics" | "bundle" | "plan" | "booking";
         };
         /**
          * ChatStreamStart

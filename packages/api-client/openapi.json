@@ -52,7 +52,7 @@
           "agent"
         ],
         "summary": "Stream Agent Chat",
-        "description": "`/chat`과 같은 처리를 SSE로 보낸다. start → delta(답변 글, 0개 이상) → done(응답 전체).",
+        "description": "`/chat`과 같은 처리를 SSE로 보낸다. start → progress(도구 단계)·delta(답변 글) 0개 이상 → done(응답 전체).",
         "operationId": "streamAgentChat",
         "requestBody": {
           "content": {
@@ -81,6 +81,9 @@
                             "$ref": "#/components/schemas/ChatStreamStart"
                           },
                           {
+                            "$ref": "#/components/schemas/ChatStreamProgress"
+                          },
+                          {
                             "$ref": "#/components/schemas/ChatStreamDelta"
                           },
                           {
@@ -91,6 +94,7 @@
                           "propertyName": "type",
                           "mapping": {
                             "start": "#/components/schemas/ChatStreamStart",
+                            "progress": "#/components/schemas/ChatStreamProgress",
                             "delta": "#/components/schemas/ChatStreamDelta",
                             "done": "#/components/schemas/ChatStreamDone"
                           }
@@ -1299,6 +1303,37 @@
         ],
         "title": "ChatStreamDone",
         "description": "스트림 마지막 이벤트. `POST /api/agent/chat`과 같은 응답 전체."
+      },
+      "ChatStreamProgress": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "progress",
+            "title": "Type"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "location",
+              "treatments",
+              "jp_match",
+              "clinics",
+              "bundle",
+              "plan",
+              "booking"
+            ],
+            "title": "Stage",
+            "description": "부르기 시작한 도구의 단계. 문구는 보내지 않으므로 화면이 화면 언어로 고른다. 같은 단계가 이어지면 한 번만 오고, 도구를 부르지 않는 턴(안전 정지 등)에는 오지 않는다"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "stage"
+        ],
+        "title": "ChatStreamProgress",
+        "description": "Claude가 도구를 부르기 시작했다는 알림. 답변 글이 오기 전 기다리는 동안 화면 상태 문구를 바꾸는 데 쓴다."
       },
       "ChatStreamStart": {
         "properties": {

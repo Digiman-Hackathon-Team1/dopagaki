@@ -264,7 +264,16 @@ export function DopaThinkingOrb({
         {isBusy && statusText && (
           <span className="dopa-orb-status is-thinking" role="status">
             <Sparkles size={11} strokeWidth={2.3} className="dopa-orb-status-icon" aria-hidden="true" />
-            <span className="dopa-orb-shimmer-text">{statusText}</span>
+            {/* 도구 단계(#107)가 바뀌면 문구도 바뀐다. 글자가 툭 바뀌지 않게 짧게 드러낸다. */}
+            <motion.span
+              key={statusText}
+              className="dopa-orb-shimmer-text"
+              initial={reducedMotion ? false : { opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+            >
+              {statusText}
+            </motion.span>
           </span>
         )}
         {isBliss && doneLabel && (

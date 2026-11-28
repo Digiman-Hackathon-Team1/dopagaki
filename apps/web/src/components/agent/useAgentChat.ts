@@ -42,7 +42,13 @@ function restoredTurns(history: Schemas['ThreadTurn'][], firstId: number): Turn[
 
 export type TurnStatus = 'waiting' | 'writing' | 'invalid' | 'offline' | 'serverError' | 'interrupted';
 
-type StreamEvent = Schemas['ChatStreamStart'] | Schemas['ChatStreamDelta'] | Schemas['ChatStreamDone'];
+type StreamEvent =
+  | Schemas['ChatStreamStart']
+  | Schemas['ChatStreamProgress']
+  | Schemas['ChatStreamDelta']
+  | Schemas['ChatStreamDone'];
+
+export type ProgressStage = Schemas['ChatStreamProgress']['stage'];
 
 export type Turn = {
   id: number;
@@ -53,6 +59,8 @@ export type Turn = {
   reply?: Schemas['ChatResponse'];
   /** 최종 응답(done) 전까지 이어 붙인 답변 글(delta). done이 오면 reply.answer로 바뀐다. */
   streamed?: string;
+  /** 답변 글이 오기 전 마지막으로 받은 도구 단계(progress, #107). 상태 문구를 고르는 데만 쓴다. */
+  stage?: ProgressStage;
 };
 
 /** 답이 없는 상태. 이때 화면은 시세표 안내를 보여 준다(설계 문서 FR-08). */
@@ -168,6 +176,8 @@ export function useAgentChat(lang: Schemas['ChatRequest']['lang'], onSettled?: (
               if (signal?.aborted) return;
               if (event.type === 'start') {
                 thread.current = event.threadId;
+              } else if (event.type === 'progress') {
+                update({ stage: event.stage });
               } else if (event.type === 'delta') {
                 streamed += event.text;
                 update({ streamed });

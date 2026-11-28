@@ -775,6 +775,25 @@ class ChatStreamDelta(ResponseModel):
     )
 
 
+# Claude가 부르기 시작한 도구의 단계(#107). location 위치 확인, treatments 고민에 맞는 시술 고르기,
+# jp_match 일본 시술명 대응, clinics 병원 찾기, bundle 한 병원 묶음 비교, plan 일정 짜기, booking 예약 안내.
+ProgressStage = Literal[
+    "location", "treatments", "jp_match", "clinics", "bundle", "plan", "booking"
+]
+
+
+class ChatStreamProgress(ResponseModel):
+    """Claude가 도구를 부르기 시작했다는 알림. 답변 글이 오기 전 기다리는 동안 화면 상태 문구를 바꾸는 데 쓴다."""
+
+    type: Literal["progress"]
+    stage: ProgressStage = Field(
+        description=(
+            "부르기 시작한 도구의 단계. 문구는 보내지 않으므로 화면이 화면 언어로 고른다. 같은 단계가 이어지면 "
+            "한 번만 오고, 도구를 부르지 않는 턴(안전 정지 등)에는 오지 않는다"
+        )
+    )
+
+
 class ChatStreamDone(ResponseModel):
     """스트림 마지막 이벤트. `POST /api/agent/chat`과 같은 응답 전체."""
 
@@ -788,7 +807,8 @@ class ChatStreamDone(ResponseModel):
 
 
 ChatStreamEvent = Annotated[
-    ChatStreamStart | ChatStreamDelta | ChatStreamDone, Field(discriminator="type")
+    ChatStreamStart | ChatStreamProgress | ChatStreamDelta | ChatStreamDone,
+    Field(discriminator="type"),
 ]
 
 
