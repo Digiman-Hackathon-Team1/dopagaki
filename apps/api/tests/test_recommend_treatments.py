@@ -102,3 +102,30 @@ def test_unsupported_with_supported_keeps_candidates() -> None:
 def test_invalid_concerns_are_rejected(concerns: list[str]) -> None:
     with pytest.raises(ValueError):
         recommend_treatments.invoke({"concerns": concerns})
+
+
+NEXT_STEP = "call search_clinics now, before writing your reply"
+
+
+def test_candidates_tell_to_search_before_replying() -> None:
+    """이슈 #105: 응답 칸을 쓰면 턴이 끝나므로 후보가 있으면 답보다 검색을 먼저 하라고 적는다."""
+    text = call(concerns=["lift"], max_downtime_days=2)
+
+    assert NEXT_STEP in text
+    assert "location if the user said where they stay or live" in text
+    assert "For a schedule request, call plan_trip" in text
+    assert "unless the safety rule applies" in text
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"concerns": ["dry"], "max_downtime_days": 0, "avoid_needle": True},
+        {"concerns": ["unsupported"]},
+    ],
+)
+def test_no_candidates_do_not_tell_to_search(args: dict) -> None:
+    text = call(**args)
+
+    assert "Candidates" not in text
+    assert NEXT_STEP not in text
