@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { EventSourceParserStream } from 'eventsource-parser/stream';
-import { Bell, BellOff, CalendarCheck, Copy, KeyRound, RefreshCw } from 'lucide-react';
+import { Bell, BellOff, CalendarCheck, Copy, KeyRound, Percent, RefreshCw } from 'lucide-react';
 import { api, type Schemas } from '@repo/api-client';
 import { formatKrw } from '@/lib/calc.ts';
 
@@ -356,6 +356,72 @@ function partnerLink(placeId: string, key: string): string {
   return url.toString();
 }
 
+// 수수료율 설정. 화면은 %로 받고 API에는 비율(0.1)로 보낸다.
+function CommissionSettings({ adminKey, rate, onSaved }: { adminKey: string; rate: number; onSaved: () => void }) {
+  const [pct, setPct] = useState(() => String(Math.round(rate * 1000) / 10));
+  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const value = Number(pct);
+  const valid = pct.trim() !== '' && Number.isFinite(value) && value >= 0 && value <= 50;
+  const changed = valid && Math.abs(value / 100 - rate) > 1e-9;
+
+  const save = async () => {
+    setState('saving');
+    const { data } = await api.PUT('/api/admin/settings', {
+      params: { header: { 'X-Admin-Key': adminKey } },
+      body: { commissionRate: Math.round(value * 10) / 1000 }
+    });
+    setState(data ? 'saved' : 'error');
+    if (data) onSaved();
+  };
+
+  return (
+    <section className="bo-sec">
+      <div className="bo-sec-head">
+        <h2>수수료 설정</h2>
+      </div>
+      <form
+        className="bo-rate-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (changed) void save();
+        }}
+      >
+        <label className="bo-rate-field">
+          <span>확정 예약 금액 대비</span>
+          <span className="bo-rate-input">
+            <input
+              type="number"
+              inputMode="decimal"
+              min={0}
+              max={50}
+              step={0.5}
+              value={pct}
+              aria-invalid={!valid}
+              onChange={(e) => {
+                setPct(e.target.value);
+                setState('idle');
+              }}
+            />
+            <Percent size={14} strokeWidth={2.4} aria-hidden="true" />
+          </span>
+        </label>
+        <button type="submit" className="dopa-book-submit" disabled={!changed || state === 'saving'}>
+          {state === 'saving' ? '저장 중…' : '저장'}
+        </button>
+      </form>
+      <p className={`bo-rate-note${!valid || state === 'error' ? ' is-error' : ''}`} role="status">
+        {!valid
+          ? '0~50% 사이로 넣어 주세요.'
+          : state === 'error'
+            ? '저장하지 못했어요. 다시 시도해 주세요.'
+            : state === 'saved'
+              ? '저장했어요. 새로 들어오는 예약부터 적용돼요.'
+              : '바꾸면 새로 들어오는 예약부터 적용돼요. 이미 들어온 예약의 수수료는 그대로예요.'}
+      </p>
+    </section>
+  );
+}
+
 export function AdminRevenueView() {
   const [key, setKey] = useState(() => readKey('admin'));
   const [data, setData] = useState<Schemas['RevenueSummary'] | null>(null);
@@ -384,7 +450,7 @@ export function AdminRevenueView() {
   const ratePct = data ? Math.round(data.commissionRate * 1000) / 10 : 0;
 
   return (
-    <Shell title="플랫폼 매출" sub={`확정된 예약 금액의 ${ratePct || '-'}%가 플랫폼 수수료예요.`}>
+    <Shell title="플랫폼 매출" sub={data ? `지금 수수료율은 확정된 예약 금액의 ${ratePct}%예요.` : '예약 수수료로 들어오는 플랫폼 매출이에요.'}>
       {!key || (error && !data) ? (
         <>
           {error && <p className="bo-error">{error}</p>}
@@ -414,6 +480,12 @@ export function AdminRevenueView() {
               </strong>
             </div>
           </section>
+
+          <CommissionSettings
+            adminKey={key}
+            rate={data.commissionRate}
+            onSaved={() => void load()}
+          />
 
           <section className="bo-sec">
             <div className="bo-sec-head">
