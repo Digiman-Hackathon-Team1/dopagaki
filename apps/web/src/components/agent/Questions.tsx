@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { ArrowRight, ArrowUp, Check, PenLine, RotateCcw } from 'lucide-react';
 import type { Schemas } from '@repo/api-client';
-import { SheetClose, SheetTitle, VaulSheet } from '@/components/ui/vaul-sheet';
-import { SvgIcon } from '@/components/SvgIcon';
 import { copy } from './copy';
 
 export type QuestionAnswer = {
@@ -9,105 +9,381 @@ export type QuestionAnswer = {
   answer: string;
 };
 export type Send = (message: string, answers?: QuestionAnswer[]) => void;
+
 type Choice = { selected: string[]; direct: boolean; custom: string };
 const emptyChoice: Choice = { selected: [], direct: false, custom: '' };
 
-export function Questions({ items, send, lang }: {
+/**
+ * 인라인 터치 선택형 후속 질문 카드(바텀시트 오버레이 없이 대화 흐름 안에서 바로 선택).
+ * - 단일 선택: 원탭 즉시 다음 단계 또는 전송(짧은 선택 피드백 포함)
+ * - 복수 단계: 완료한 답변을 상단 칩으로 보여 주고 눌러서 수정 가능
+ * - 복수 선택: 체크 칩 + 완료 버튼으로 한 번에 전송
+ * - 직접 입력: 같은 카드 안에 입력창이 펼쳐져 바로 전송 가능
+ */
+export function Questions({
+  items,
+  send,
+  lang
+}: {
   items: Schemas['Question'][];
   send: Send;
   lang: Schemas['ChatRequest']['lang'];
 }) {
-  const [open, setOpen] = useState(true);
+  const reducedMotion = useReducedMotion();
   const [step, setStep] = useState(0);
   const [choices, setChoices] = useState<Record<number, Choice>>({});
-  const title = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { title.current?.focus({ preventScroll: true }); }, [step]);
-  const ja = lang === 'ja';
-  const item = items[step];
-  const choice = choices[step] ?? emptyChoice;
-  const last = step === items.length - 1;
-  const answers = items.map((question, index) => {
-    const value = choices[index] ?? emptyChoice;
-    return {
-      question: question.question,
-      answer: [...value.selected, value.direct ? value.custom.trim() : ''].filter(Boolean).join(', ')
+  const [submittedText, setSubmittedText] = useState<string | null>(null);
+  const [flashingOption, setFlashingOption] = useState<string | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
     };
-  });
-  const message = answers.map(({ question, answer }) =>
-    items.length > 1 && answer ? question + ' ' + answer : answer
-  ).join('\n');
-  const tooLong = [...message].length > 2000;
+  }, []);
 
-  function change(update: Partial<Choice>) {
-    setChoices(previous => ({
-      ...previous, [step]: { ...emptyChoice, ...previous[step], ...update }
+  if (!items.length) return null;
+
+  const ja = lang === 'ja';
+  const item = items[step] ?? items[0];
+  const choice = choices[step] ?? emptyChoice;
+  const totalSteps = items.length;
+  const isLast = step === totalSteps - 1;
+  const isLongList = item.options.some(opt => [...opt].length > 14);
+
+  const buildAnswers = (nextChoices: Record<number, Choice>): QuestionAnswer[] =>
+    items.map((question, index) => {
+      const value = nextChoices[index] ?? emptyChoice;
+      return {
+        question: question.question,
+        answer: [...value.selected, value.direct ? value.custom.trim() : '']
+          .filter(Boolean)
+          .join(', ')
+      };
+    });
+
+  const formatMessage = (built: QuestionAnswer[]) =>
+    built
+      .map(({ question, answer }) =>
+        items.length > 1 && answer ? `${question} ${answer}` : answer
+      )
+      .filter(Boolean)
+      .join('\n');
+
+  const finalizeSubmit = (nextChoices: Record<number, Choice>) => {
+    const built = buildAnswers(nextChoices);
+    const message = formatMessage(built);
+    if (!message || [...message].length > 2000 || built.some(answer => !answer.answer)) return;
+    const summary = built
+      .map(a => a.answer)
+      .filter(Boolean)
+      .join(' · ');
+    setSubmittedText(summary);
+    send(message, built);
+  };
+
+  const handleTapOption = (option: string) => {
+    if (submittedText) return;
+
+    if (item.multiSelect) {
+      const nextSelected = choice.selected.includes(option)
+        ? choice.selected.filter(v => v !== option)
+        : [...choice.selected, option];
+      setChoices(prev => ({
+        ...prev,
+        [step]: { ...emptyChoice, ...prev[step], selected: nextSelected }
+      }));
+      return;
+    }
+
+    const nextChoices: Record<number, Choice> = {
+      ...choices,
+      [step]: { selected: [option], direct: false, custom: '' }
+    };
+    setChoices(nextChoices);
+    setFlashingOption(option);
+
+    const proceed = () => {
+      setFlashingOption(null);
+      if (!isLast) {
+        setStep(s => Math.min(totalSteps - 1, s + 1));
+      } else {
+        finalizeSubmit(nextChoices);
+      }
+    };
+
+    if (reducedMotion) {
+      proceed();
+      return;
+    }
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = window.setTimeout(proceed, 135);
+  };
+
+  const toggleDirectInput = () => {
+    const nextOpen = !choice.direct;
+    setChoices(prev => ({
+      ...prev,
+      [step]: {
+        ...emptyChoice,
+        ...prev[step],
+        direct: nextOpen,
+        selected: item.multiSelect ? choice.selected : []
+      }
     }));
-  }
-
-  function select(option: string) {
-    if (!item.multiSelect) {
-      change({ selected: [option], direct: false });
-      return;
+    if (nextOpen) {
+      window.setTimeout(() => inputRef.current?.focus(), 40);
     }
-    change({ selected: choice.selected.includes(option)
-      ? choice.selected.filter(value => value !== option)
-      : [...choice.selected, option] });
-  }
+  };
 
-  function advance() {
-    if (!last) {
-      setStep(step + 1);
-      return;
+  const handleDirectSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const customVal = choice.custom.trim();
+    if (!customVal) return;
+    const nextChoices: Record<number, Choice> = {
+      ...choices,
+      [step]: {
+        selected: item.multiSelect ? choice.selected : [],
+        direct: true,
+        custom: customVal
+      }
+    };
+    setChoices(nextChoices);
+    if (!isLast) {
+      setStep(s => Math.min(totalSteps - 1, s + 1));
+    } else {
+      finalizeSubmit(nextChoices);
     }
-    if (tooLong || answers.some(answer => !answer.answer)) return;
-    send(message, answers);
-    setOpen(false);
+  };
+
+  const handleMultiConfirm = () => {
+    const currentAnswer = [
+      ...choice.selected,
+      choice.direct ? choice.custom.trim() : ''
+    ].filter(Boolean);
+    if (currentAnswer.length === 0) return;
+    if (!isLast) {
+      setStep(s => Math.min(totalSteps - 1, s + 1));
+    } else {
+      finalizeSubmit(choices);
+    }
+  };
+
+  const currentSelectionCount =
+    choice.selected.length + (choice.direct && choice.custom.trim() ? 1 : 0);
+
+  const builtCurrent = buildAnswers(choices);
+  const tooLong = [...formatMessage(builtCurrent)].length > 2000;
+
+  if (submittedText) {
+    return (
+      <motion.div
+        className="dopa-iq-receipt"
+        initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+      >
+        <span className="dopa-iq-receipt-dot" aria-hidden="true">
+          <Check size={10} strokeWidth={3} />
+        </span>
+        <span className="dopa-iq-receipt-text">{submittedText}</span>
+      </motion.div>
+    );
   }
 
-  return <>
-    <button className="agent-question-open" onClick={() => setOpen(true)}>
-      {ja ? '質問に回答する' : '질문에 답하기'} <SvgIcon name="chevronRight" />
-    </button>
-    <VaulSheet open={open} onOpenChange={setOpen} className="agent-question-sheet">
-      <div className="agent-question-heading">
-        <SheetTitle key={step} className="vs-title" tabIndex={-1}
-          ref={title}>
-          {item.question}
-        </SheetTitle>
-        <SheetClose className="agent-question-close" aria-label={ja ? '閉じる' : '닫기'}>
-          <SvgIcon name="close" />
-        </SheetClose>
-      </div>
-      <div className="agent-question-progress" role="progressbar"
-        aria-label={ja ? '質問の進捗' : '질문 진행도'}
-        aria-valuemin={0} aria-valuemax={items.length} aria-valuenow={step + 1}>
-        <span style={{ width: ((step + 1) / items.length * 100) + '%' }} />
-      </div>
-      <div key={step} className="agent-question-options vs-body" role="group" aria-label={item.question}>
-        {item.multiSelect && <small>{ja ? '複数選択できます' : '여러 개 선택할 수 있어요'}</small>}
-        {item.options.map(option => <button key={option} type="button" className="agent-question-option"
-          aria-pressed={choice.selected.includes(option)} onClick={() => select(option)}>
-          {item.multiSelect && <SvgIcon name="check" />}
-          <span>{option}</span>
-        </button>)}
-        <button type="button" className="agent-question-option agent-question-direct"
-          aria-pressed={choice.direct}
-          onClick={() => change({ direct: !choice.direct, selected: item.multiSelect ? choice.selected : [] })}>
-          {ja ? '自由入力' : '직접 입력하기'}
-        </button>
-        {choice.direct && <textarea autoFocus aria-label={item.question} rows={3}
-          placeholder={ja ? '回答を入力してください' : '답변을 입력하세요'}
-          value={choice.custom} onChange={event => change({ custom: event.target.value })} />}
-        {tooLong && <small role="alert">{copy[lang].tooLong}</small>}
-      </div>
-      <div className="agent-question-footer">
-        {step > 0 && <button type="button" className="agent-question-back" onClick={() => setStep(step - 1)}>
-          {ja ? '戻る' : '이전'}
-        </button>}
-        <button type="button" className="agent-question-next"
-          disabled={!answers[step].answer || (last && (tooLong || answers.some(answer => !answer.answer)))}
-          onClick={advance}>{last ? (ja ? '回答を送信' : '답변 보내기') : (ja ? '次へ' : '다음으로')}</button>
-      </div>
-    </VaulSheet>
-  </>;
+  return (
+    <motion.section
+      className="dopa-iq-card"
+      aria-label={item.question}
+      initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+    >
+      {step > 0 && (
+        <div className="dopa-iq-done-row">
+          {items.slice(0, step).map((prevItem, idx) => {
+            const val = builtCurrent[idx]?.answer;
+            if (!val) return null;
+            return (
+              <button
+                key={prevItem.question + idx}
+                type="button"
+                className="dopa-iq-done-chip"
+                onClick={() => setStep(idx)}
+                title={ja ? 'タップして変更' : '눌러서 다시 선택'}
+              >
+                <Check size={10} strokeWidth={3} className="dopa-iq-done-ico" aria-hidden="true" />
+                <span>{val}</span>
+                <RotateCcw size={9} strokeWidth={2.4} className="dopa-iq-edit-ico" aria-hidden="true" />
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={step}
+          className="dopa-iq-step"
+          initial={reducedMotion ? false : { opacity: 0, x: 10 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={reducedMotion ? undefined : { opacity: 0, x: -10 }}
+          transition={{ duration: 0.17, ease: [0.23, 1, 0.32, 1] }}
+        >
+          <div className="dopa-iq-head">
+            <div className="dopa-iq-head-main">
+              {totalSteps > 1 ? (
+                <div
+                  className="dopa-iq-dots"
+                  role="progressbar"
+                  aria-label={ja ? '質問の進捗' : '질문 진행도'}
+                  aria-valuemin={1}
+                  aria-valuemax={totalSteps}
+                  aria-valuenow={step + 1}
+                >
+                  {items.map((_, idx) => (
+                    <span
+                      key={idx}
+                      className={`dopa-iq-dot${idx === step ? ' is-now' : idx < step ? ' is-done' : ''}`}
+                    />
+                  ))}
+                  <span className="dopa-iq-step-num num">
+                    {step + 1}/{totalSteps}
+                  </span>
+                </div>
+              ) : (
+                <span className="dopa-iq-kicker">
+                  {item.multiSelect
+                    ? ja
+                      ? 'MULTI PICK'
+                      : '복수 선택'
+                    : ja
+                      ? 'QUICK PICK'
+                      : '원탭 선택'}
+                </span>
+              )}
+              <h4 className="dopa-iq-title">{item.question}</h4>
+            </div>
+          </div>
+
+          <div
+            className={`dopa-iq-chips${isLongList ? ' is-stacked' : ''}`}
+            role="group"
+            aria-label={item.question}
+          >
+            {item.options.map(option => {
+              const isSelected =
+                choice.selected.includes(option) || flashingOption === option;
+              return (
+                <motion.button
+                  key={option}
+                  type="button"
+                  whileTap={reducedMotion ? undefined : { scale: 0.96 }}
+                  aria-pressed={isSelected}
+                  className={`dopa-iq-chip${isSelected ? ' is-selected' : ''}${isLongList ? ' is-wide' : ''}`}
+                  onClick={() => handleTapOption(option)}
+                >
+                  {item.multiSelect && (
+                    <span className={`dopa-iq-check${isSelected ? ' is-on' : ''}`} aria-hidden="true">
+                      {isSelected && <Check size={10} strokeWidth={3.2} />}
+                    </span>
+                  )}
+                  <span className="dopa-iq-chip-lbl">{option}</span>
+                  {!item.multiSelect && isLongList && (
+                    <ArrowRight size={13} strokeWidth={2.2} className="dopa-iq-chip-arrow" aria-hidden="true" />
+                  )}
+                </motion.button>
+              );
+            })}
+
+            <motion.button
+              type="button"
+              whileTap={reducedMotion ? undefined : { scale: 0.96 }}
+              aria-pressed={choice.direct}
+              className={`dopa-iq-chip is-direct${choice.direct ? ' is-open' : ''}`}
+              onClick={toggleDirectInput}
+            >
+              <PenLine size={11} strokeWidth={2.3} aria-hidden="true" />
+              <span>{ja ? '自由入力' : '직접 입력'}</span>
+            </motion.button>
+          </div>
+
+          <AnimatePresence initial={false}>
+            {choice.direct && (
+              <motion.form
+                className="dopa-iq-input-row"
+                onSubmit={handleDirectSubmit}
+                initial={reducedMotion ? false : { opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={reducedMotion ? undefined : { opacity: 0, height: 0 }}
+                transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+              >
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={choice.custom}
+                  maxLength={300}
+                  enterKeyHint="send"
+                  aria-label={item.question}
+                  placeholder={ja ? '希望を入力してください' : '원하시는 조건을 적어 주세요'}
+                  onChange={e =>
+                    setChoices(prev => ({
+                      ...prev,
+                      [step]: { ...emptyChoice, ...prev[step], direct: true, custom: e.target.value }
+                    }))
+                  }
+                />
+                {!item.multiSelect && (
+                  <button
+                    type="submit"
+                    className="dopa-iq-send-btn"
+                    disabled={!choice.custom.trim() || tooLong}
+                    aria-label={ja ? '送信' : '보내기'}
+                  >
+                    <ArrowUp size={15} strokeWidth={2.6} />
+                  </button>
+                )}
+              </motion.form>
+            )}
+          </AnimatePresence>
+
+          {tooLong && (
+            <small role="alert" className="dopa-iq-err">
+              {copy[lang].tooLong}
+            </small>
+          )}
+
+          {item.multiSelect && (
+            <div className="dopa-iq-foot">
+              <span className="dopa-iq-foot-hint">
+                {ja ? '複数タップして決定' : '원하는 만큼 터치 후 완료'}
+              </span>
+              <motion.button
+                type="button"
+                whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+                className="dopa-iq-confirm-btn"
+                disabled={currentSelectionCount === 0 || tooLong}
+                onClick={handleMultiConfirm}
+              >
+                <span>
+                  {isLast
+                    ? ja
+                      ? '決定する'
+                      : '선택 완료'
+                    : ja
+                      ? '次へ'
+                      : '다음'}
+                </span>
+                {currentSelectionCount > 0 && (
+                  <span className="dopa-iq-count num">{currentSelectionCount}</span>
+                )}
+                <ArrowRight size={13} strokeWidth={2.4} aria-hidden="true" />
+              </motion.button>
+            </div>
+          )}
+        </motion.div>
+      </AnimatePresence>
+    </motion.section>
+  );
 }
