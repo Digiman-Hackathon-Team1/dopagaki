@@ -359,3 +359,17 @@ export function formatDistance(
   const km = (meters / 1000).toFixed(1);
   return lang === 'ja' ? `現在地から${km}km` : `내 위치에서 ${km}km`;
 }
+
+/**
+ * 직전 GPS 좌표와 비교해 실제로 거리 재계산·상태 갱신이 필요한 이동인지 판별한다.
+ * - 최초 좌표 수신, 한국↔해외 경계 전환, 또는 minMeters(기본 30m) 이상 이동 시 true.
+ */
+export function hasMeaningfulLocationChange(
+  prev: GeoPoint | null,
+  next: GeoPoint,
+  minMeters = 30
+): boolean {
+  if (!prev) return true;
+  if (isPointInSouthKorea(prev) !== isPointInSouthKorea(next)) return true;
+  return haversineMeters(prev.lat, prev.lng, next.lat, next.lng) >= minMeters;
+}
