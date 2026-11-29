@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ArrowUp, Brain, Clock, Layers, Plane, RotateCcw, Sparkles } from 'lucide-react';
 import dopagakiMarkUrl from '@/assets/dopagaki-mark.png';
 import type { Lang } from '@/types.ts';
@@ -59,29 +59,113 @@ export function AgentConsultView({
   const tooLong = [...draft.trim()].length > 2000;
   const inputRef = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  const followLatestRef = useRef(false);
   // 턴마다 마지막으로 본 단계. 처음 그릴 때는 이미 있는 대화로 스크롤하지 않는다.
   const seen = useRef<Map<number, Phase>>(null);
   seen.current ??= new Map(chat.turns.map(turn => [turn.id, phaseOf(turn)]));
 
-  // 새로 보낸 말은 그 턴으로, 답이 처음 보이면(글 또는 최종 응답·실패 안내) 그 위치로 스크롤한다.
-  // 글을 이어 받던 답이 최종 응답으로 바뀔 때는 읽던 자리를 지키도록 움직이지 않는다.
+  const lastTurn = chat.turns.length > 0 ? chat.turns[chat.turns.length - 1] : null;
+  const scrollBehavior: ScrollBehavior = reducedMotion ? 'auto' : 'smooth';
+
+  // 사용자가 위로 직접 스크롤하면 자동 추적을 즉시 멈춘다.
+  useEffect(() => {
+    let lastTouchY = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY < -8) followLatestRef.current = false;
+    };
+    const onTouchStart = (e: TouchEvent) => {
+      lastTouchY = e.touches[0]?.clientY ?? 0;
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      const y = e.touches[0]?.clientY ?? lastTouchY;
+      if (y - lastTouchY > 18) followLatestRef.current = false;
+      lastTouchY = y;
+    };
+    window.addEventListener('wheel', onWheel, { passive: true });
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    return () => {
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+    };
+  }, []);
+
+  // 새로 보낸 턴, 스트리밍 글, 완료 응답·카드가 입력창 아래로 가리지 않도록 부드럽게 맞춘다.
   useEffect(() => {
     const known = seen.current!;
-    let target: Element | null | undefined;
+    let changedTurnId: number | null = null;
+    let changedPhase: Phase | null = null;
     for (const turn of chat.turns) {
       const phase = phaseOf(turn);
       const before = known.get(turn.id);
       known.set(turn.id, phase);
-      if (before === phase || (before === 'streaming' && phase === 'settled')) continue;
-      const el = log.current?.querySelector('[data-turn="' + turn.id + '"]');
-      target = phase === 'pending' ? el : el?.querySelector('.agent-reply, .agent-status') ?? el;
+      if (before !== phase) {
+        changedTurnId = turn.id;
+        changedPhase = phase;
+      }
     }
-    target?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
-  }, [chat.turns, reducedMotion]);
+
+    if (!lastTurn) return;
+    if (changedPhase === 'pending') {
+      followLatestRef.current = true;
+    }
+    if (!followLatestRef.current) return;
+
+    const targetTurnId = changedTurnId ?? lastTurn.id;
+    const isSettled = phaseOf(lastTurn) === 'settled';
+    const isStreaming = phaseOf(lastTurn) === 'streaming';
+
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        if (!followLatestRef.current) return;
+        const turnEl = log.current?.querySelector(`[data-turn="${targetTurnId}"]`);
+        if (!turnEl) return;
+        const topMargin = 76;
+        const bottomSafe = window.innerHeight - 138;
+
+        if (changedPhase === 'pending') {
+          const rect = turnEl.getBoundingClientRect();
+          const targetTop = Math.max(0, window.scrollY + rect.top - topMargin);
+          window.scrollTo({ top: targetTop, behavior: scrollBehavior });
+          return;
+        }
+
+        const botEl = turnEl.querySelector('.dopa-agent-turn-reply') ?? turnEl;
+        const rect = botEl.getBoundingClientRect();
+
+        if (isSettled) {
+          if (rect.top < topMargin || rect.top > window.innerHeight * 0.45 || rect.bottom > bottomSafe) {
+            const targetTop = Math.max(0, window.scrollY + rect.top - topMargin);
+            window.scrollTo({ top: targetTop, behavior: scrollBehavior });
+          }
+          followLatestRef.current = false;
+        } else if (isStreaming && rect.bottom > bottomSafe) {
+          const maxTopForBot = Math.max(0, window.scrollY + rect.top - topMargin);
+          const desiredTop = Math.min(
+            maxTopForBot,
+            Math.max(0, window.scrollY + (rect.bottom - bottomSafe))
+          );
+          if (desiredTop > window.scrollY + 8) {
+            window.scrollTo({ top: desiredTop, behavior: scrollBehavior });
+          }
+        }
+      });
+    });
+
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [chat.turns, lastTurn?.id, lastTurn?.streamed, lastTurn?.reply, lastTurn?.status, scrollBehavior]);
 
   const send: Send = (value, answers) => {
     inputRef.current?.blur();
-    if (chat.send(value, answers) !== undefined) onHaptic();
+    if (chat.send(value, answers) !== undefined) {
+      followLatestRef.current = true;
+      onHaptic();
+    }
   };
 
   const submit = (event: FormEvent) => {
@@ -130,6 +214,8 @@ export function AgentConsultView({
               title={t.restart}
               onClick={() => {
                 onHaptic();
+                followLatestRef.current = false;
+                seen.current?.clear();
                 chat.reset();
                 setDraft('');
               }}
@@ -147,6 +233,8 @@ export function AgentConsultView({
         lang={lang}
         hasTurns={chat.turns.length > 0}
         onRestart={() => {
+          followLatestRef.current = false;
+          seen.current?.clear();
           chat.reset();
           setDraft('');
         }}
@@ -154,54 +242,57 @@ export function AgentConsultView({
 
       <div className="dopa-chat-scroll">
         <div className="dopa-chat-content" ref={log} aria-live="polite">
-          {chat.turns.length === 0 ? (
-            <motion.section
-              key="welcome"
-              className="dopa-welcome"
-              initial={reducedMotion ? false : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-            >
-              <p className="dopa-welcome-eyebrow">{t.welcomeEyebrow}</p>
-              <h2 className="dopa-welcome-title">{t.welcomeTitle}</h2>
-              <p className="dopa-welcome-sub">{t.welcomeSub}</p>
+          <AnimatePresence mode="wait">
+            {chat.turns.length === 0 ? (
+              <motion.section
+                key="welcome"
+                className="dopa-welcome"
+                initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? undefined : { opacity: 0, y: -6 }}
+                transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+              >
+                <p className="dopa-welcome-eyebrow">{t.welcomeEyebrow}</p>
+                <h2 className="dopa-welcome-title">{t.welcomeTitle}</h2>
+                <p className="dopa-welcome-sub">{t.welcomeSub}</p>
 
-              <div className="dopa-starters-block">
-                <span className="dopa-starters-label">{t.startersLabel}</span>
-                <div className="dopa-starters" role="list">
-                  {t.starters.map(starter => (
-                    <motion.button
-                      key={starter.id}
-                      type="button"
-                      className={`dopa-starter-chip${starter.icon === 'bundle' ? ' is-featured' : ''}`}
-                      whileTap={reducedMotion ? undefined : { scale: 0.985 }}
-                      onClick={() => send(starter.text)}
-                    >
-                      <span className="dopa-starter-icon" aria-hidden="true">
-                        <StarterIcon icon={starter.icon} />
-                      </span>
-                      <span className="dopa-starter-body">
-                        <span className="dopa-starter-tag">{starter.tag}</span>
-                        <span className="dopa-starter-text">{starter.text}</span>
-                      </span>
-                    </motion.button>
-                  ))}
+                <div className="dopa-starters-block">
+                  <span className="dopa-starters-label">{t.startersLabel}</span>
+                  <div className="dopa-starters" role="list">
+                    {t.starters.map(starter => (
+                      <motion.button
+                        key={starter.id}
+                        type="button"
+                        className={`dopa-starter-chip${starter.icon === 'bundle' ? ' is-featured' : ''}`}
+                        whileTap={reducedMotion ? undefined : { scale: 0.985 }}
+                        onClick={() => send(starter.text)}
+                      >
+                        <span className="dopa-starter-icon" aria-hidden="true">
+                          <StarterIcon icon={starter.icon} />
+                        </span>
+                        <span className="dopa-starter-body">
+                          <span className="dopa-starter-tag">{starter.tag}</span>
+                          <span className="dopa-starter-text">{starter.text}</span>
+                        </span>
+                      </motion.button>
+                    ))}
+                  </div>
                 </div>
+              </motion.section>
+            ) : (
+              <div key="thread" className="dopa-thread">
+                <Turns
+                  turns={chat.turns}
+                  lang={lang}
+                  send={send}
+                  savedIds={savedIds}
+                  onToggleSaveClinic={onToggleSaveClinic}
+                  onOpenClinic={onOpenClinic}
+                  onPriceTable={onOpenPriceTable}
+                />
               </div>
-            </motion.section>
-          ) : (
-            <div className="dopa-thread">
-              <Turns
-                turns={chat.turns}
-                lang={lang}
-                send={send}
-                savedIds={savedIds}
-                onToggleSaveClinic={onToggleSaveClinic}
-                onOpenClinic={onOpenClinic}
-                onPriceTable={onOpenPriceTable}
-              />
-            </div>
-          )}
+            )}
+          </AnimatePresence>
         </div>
       </div>
 
