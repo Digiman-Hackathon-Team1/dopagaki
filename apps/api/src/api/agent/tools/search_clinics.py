@@ -5,6 +5,7 @@
 """
 
 from collections import Counter
+from collections.abc import Sequence
 from functools import lru_cache
 from typing import Literal
 
@@ -369,12 +370,28 @@ def rating_text(rating: float, rating_tier: str, place: Place) -> str:
     )
 
 
-def _summary_line(rank: int, card: RecommendationCardData, place: Place) -> str:
+def _summary_line(
+    rank: int,
+    card: RecommendationCardData,
+    place: Place,
+    same_price: Sequence[int] = (),
+) -> str:
+    """same_price는 이번 결과에서 가격이 같은 다른 카드의 순위다. 순위 번호만 보면 Claude가 같은 가격을
+    "2위·3위"로 갈라 쓰므로 같은 가격임을 적는다(#125)."""
     parts = [
         f"{rank}. card_id={card.card_id}",
         f"{card.clinic_name_ko} / {card.clinic_name_ja} ({card.area})",
         f"₩{card.total_krw:,} incl. VAT ≈ ¥{card.total_jpy:,}",
         f"saves ¥{card.savings_jpy:,} ({card.savings_pct}%) vs Japan average",
+        *(
+            [
+                "same price as rank "
+                + ", ".join(str(r) for r in same_price)
+                + " (tied: do not rank these against each other)"
+            ]
+            if same_price
+            else []
+        ),
         f"Japanese support: {'yes' if card.japanese_support else 'no'}",
         rating_text(card.rating, card.rating_tier, place),
         f"booking channels: {channel_names(place)}",
@@ -552,7 +569,16 @@ def search_clinics(
             else f"Top {len(top)}:"
         )
         lines += [
-            _summary_line(card.rank, card, row.place)
+            _summary_line(
+                card.rank,
+                card,
+                row.place,
+                [
+                    other.rank
+                    for other in cards
+                    if other is not card and other.total_krw == card.total_krw
+                ],
+            )
             for card, row in zip(cards, top, strict=True)
         ]
     return "\n".join(lines), _artifact(menu_id, target, cards, excluded, found)
