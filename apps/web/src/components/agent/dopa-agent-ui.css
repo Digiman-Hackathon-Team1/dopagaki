@@ -2827,3 +2827,144 @@
     background: var(--color-accent);
   }
 }
+
+
+/* ── 6. Turn Fade-Up, Blinking Stream Cursor & Crisp Dopamine Pop Reveal ─── */
+@keyframes dopa-turn-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dopa-fade-in {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.965);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-1px) scale(1.008);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dopa-cursor-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.dopa-chat-shell .agent-turn {
+  animation: dopa-turn-enter 0.2s cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.dopa-chat-shell .agent-reply,
+.dopa-chat-shell .agent-status {
+  scroll-margin-top: 72px;
+}
+
+.dopa-chat-shell .agent-streaming[aria-busy='true'] .agent-markdown > :last-child::after {
+  display: inline-block;
+  color: var(--color-accent);
+  animation: dopa-cursor-blink 0.9s steps(1, end) infinite;
+}
+
+/* Rounded soft-pink editorial condition-summary pill */
+.dopa-chat-shell .agent-summary {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 10px;
+  border-left: 0;
+  border-radius: 999px;
+  background: var(--color-soft);
+  color: var(--color-soft-ink-strong);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+/* Crisp editorial markdown rhythm */
+.dopa-chat-shell .agent-markdown {
+  font-size: 13.8px;
+  line-height: 1.58;
+  letter-spacing: -0.015em;
+  color: var(--color-ink);
+}
+
+.dopa-chat-shell .agent-markdown > :first-child {
+  margin-top: 0;
+}
+
+.dopa-chat-shell .agent-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.dopa-chat-shell .agent-markdown li::marker {
+  color: var(--color-accent);
+}
+
+/* Crisp Zero-Blur Dopamine Pop Reveal when final Reply settles */
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > .agent-summary,
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > .agent-markdown,
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-ctx-strip {
+  transform-origin: top center;
+  animation: dopa-fade-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > details,
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > h3,
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > p:not(.agent-summary),
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > small,
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > section {
+  transform-origin: top center;
+  animation: dopa-fade-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) 0.06s both;
+}
+
+.dopa-chat-shell .agent-reply > section button {
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.12s ease;
+}
+
+.dopa-chat-shell .agent-reply > section button:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) {
+  .dopa-chat-shell .agent-reply > section button:hover {
+    border-color: var(--color-accent);
+    background: var(--color-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dopa-chat-shell .agent-turn,
+  .dopa-chat-shell .agent-streaming[aria-busy='true'] .agent-markdown > :last-child::after,
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > .agent-summary,
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > .agent-markdown,
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-ctx-strip,
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > details,
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > h3,
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > p:not(.agent-summary),
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > small,
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > section {
+    animation: none;
+  }
+}
