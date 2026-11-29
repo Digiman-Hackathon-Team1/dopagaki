@@ -153,6 +153,115 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Booking */
+        post: operations["createBooking"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/partner/{place_id}/bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Partner Bookings */
+        get: operations["listPartnerBookings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/partner/{place_id}/bookings/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream Partner Bookings
+         * @description ready 다음, 새 예약 요청이 들어올 때마다 booking을 보낸다. 연결 동안 계속 열려 있다.
+         */
+        get: operations["streamPartnerBookings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/partner/{place_id}/bookings/{booking_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Partner Booking */
+        patch: operations["updatePartnerBooking"];
+        trace?: never;
+    };
+    "/api/admin/revenue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Admin Revenue */
+        get: operations["getAdminRevenue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Admin Settings */
+        get: operations["getAdminSettings"];
+        /**
+         * Update Admin Settings
+         * @description 수수료율을 바꾼다. 이미 들어온 예약의 수수료는 그대로 둔다.
+         */
+        put: operations["updateAdminSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -189,6 +298,51 @@ export interface components {
              * @description 사용자가 고르거나 쓴 답. 여러 개를 골랐으면 쉼표로 이은 글
              */
             answer: string;
+        };
+        /** Booking */
+        Booking: {
+            /** Id */
+            id: number;
+            /** Placeid */
+            placeId: string;
+            /** Placenameko */
+            placeNameKo: string;
+            /** Placenameja */
+            placeNameJa: string;
+            /** Menuids */
+            menuIds: string[];
+            /** Menunamesko */
+            menuNamesKo: string[];
+            /** Guestname */
+            guestName: string;
+            /** Contact */
+            contact: string;
+            /**
+             * Visitdate
+             * Format: date
+             */
+            visitDate: string;
+            /**
+             * Timeslot
+             * @enum {string}
+             */
+            timeSlot: "any" | "morning" | "afternoon" | "evening";
+            /** People */
+            people: number;
+            /** Totalkrw */
+            totalKrw: number;
+            /** Commissionkrw */
+            commissionKrw: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "requested" | "confirmed" | "cancelled";
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
         };
         /** BookingCard */
         BookingCard: {
@@ -291,6 +445,26 @@ export interface components {
             urlJa: string;
             /** Urlko */
             urlKo: string;
+        };
+        /** BookingList */
+        BookingList: {
+            /** Items */
+            items: components["schemas"]["Booking"][];
+        };
+        /**
+         * BookingReceipt
+         * @description 예약한 사람에게 돌려주는 값. 연락처 등 개인정보는 다시 내보내지 않는다.
+         */
+        BookingReceipt: {
+            /** Id */
+            id: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "requested" | "confirmed" | "cancelled";
+            /** Totalkrw */
+            totalKrw: number;
         };
         /** BundleCard */
         BundleCard: {
@@ -706,6 +880,45 @@ export interface components {
             /** Airating */
             aiRating: number;
         };
+        /** CreateBookingRequest */
+        CreateBookingRequest: {
+            /** Placeid */
+            placeId: string;
+            /** Menuids */
+            menuIds: string[];
+            /** Guestname */
+            guestName: string;
+            /** Contact */
+            contact: string;
+            /**
+             * Visitdate
+             * Format: date
+             */
+            visitDate: string;
+            /**
+             * Timeslot
+             * @default any
+             * @enum {string}
+             */
+            timeSlot: "any" | "morning" | "afternoon" | "evening";
+            /**
+             * People
+             * @default 1
+             */
+            people: number;
+        };
+        /** DayRevenue */
+        DayRevenue: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Bookings */
+            bookings: number;
+            /** Commissionkrw */
+            commissionKrw: number;
+        };
         /** Exclusion */
         Exclusion: {
             /** Menuid */
@@ -958,6 +1171,35 @@ export interface components {
             clinicCount: number;
         };
         /**
+         * NewBookingEvent
+         * @description 새 예약 요청이 들어오면 보낸다.
+         */
+        NewBookingEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "booking";
+            booking: components["schemas"]["Booking"];
+        };
+        /** PlaceRevenue */
+        PlaceRevenue: {
+            /** Placeid */
+            placeId: string;
+            /** Placenameko */
+            placeNameKo: string;
+            /** Bookings */
+            bookings: number;
+            /** Confirmed */
+            confirmed: number;
+            /** Grosskrw */
+            grossKrw: number;
+            /** Commissionkrw */
+            commissionKrw: number;
+            /** Partnerkey */
+            partnerKey: string;
+        };
+        /**
          * PlanAlternative
          * @description 같은 시술을 다른 방식으로 받을 때의 합계. 일정과 비교해 보여 준다.
          */
@@ -1173,6 +1415,14 @@ export interface components {
             priceConditionJa: string;
             /** Priceconditionko */
             priceConditionKo: string;
+        };
+        /**
+         * PlatformSettings
+         * @description 수수료율(0~0.5). 바꾸면 새로 들어오는 예약부터 적용한다.
+         */
+        PlatformSettings: {
+            /** Commissionrate */
+            commissionRate: number;
         };
         /**
          * PriceComparison
@@ -1456,6 +1706,30 @@ export interface components {
             reason: string | null;
         };
         /**
+         * RevenueSummary
+         * @description 매출은 확정된 예약만 센다.
+         */
+        RevenueSummary: {
+            /** Commissionrate */
+            commissionRate: number;
+            /** Bookings */
+            bookings: number;
+            /** Requested */
+            requested: number;
+            /** Confirmed */
+            confirmed: number;
+            /** Cancelled */
+            cancelled: number;
+            /** Grosskrw */
+            grossKrw: number;
+            /** Commissionkrw */
+            commissionKrw: number;
+            /** Byplace */
+            byPlace: components["schemas"]["PlaceRevenue"][];
+            /** Byday */
+            byDay: components["schemas"]["DayRevenue"][];
+        };
+        /**
          * SeparatePick
          * @description 따로 받을 때 이 시술을 가장 싸게 받는 병원(search_clinics 절약액 1위와 같은 기준).
          */
@@ -1479,6 +1753,17 @@ export interface components {
             totalKrw: number;
             /** Totaljpy */
             totalJpy: number;
+        };
+        /**
+         * StreamReadyEvent
+         * @description 연결 직후 한 번 보낸다. 프록시가 첫 바이트까지 응답을 붙잡지 않게 한다.
+         */
+        StreamReadyEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "ready";
         };
         /** ThreadHistory */
         ThreadHistory: {
@@ -1573,6 +1858,14 @@ export interface components {
              * @enum {string}
              */
             kind: "trip_plan";
+        };
+        /** UpdateBookingStatusRequest */
+        UpdateBookingStatusRequest: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "requested" | "confirmed" | "cancelled";
         };
         /**
          * UserProfileResponse
@@ -1933,6 +2226,350 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    createBooking: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateBookingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookingReceipt"];
+                };
+            };
+            /** @description 없는 병원 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 병원에 없는 시술 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listPartnerBookings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Partner-Key"?: string | null;
+            };
+            path: {
+                place_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookingList"];
+                };
+            };
+            /** @description 키가 맞지 않음 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 없는 병원 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description BACKOFFICE_KEY가 설정되지 않음 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    streamPartnerBookings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Partner-Key"?: string | null;
+            };
+            path: {
+                place_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description 키가 맞지 않음 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 없는 병원 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description BACKOFFICE_KEY가 설정되지 않음 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    updatePartnerBooking: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Partner-Key"?: string | null;
+            };
+            path: {
+                place_id: string;
+                booking_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBookingStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Booking"];
+                };
+            };
+            /** @description 키가 맞지 않음 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 없는 예약 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description BACKOFFICE_KEY가 설정되지 않음 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getAdminRevenue: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Admin-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevenueSummary"];
+                };
+            };
+            /** @description 키가 맞지 않음 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description BACKOFFICE_KEY가 설정되지 않음 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getAdminSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Admin-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSettings"];
+                };
+            };
+            /** @description 키가 맞지 않음 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description BACKOFFICE_KEY가 설정되지 않음 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    updateAdminSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Admin-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSettings"];
+                };
+            };
+            /** @description 키가 맞지 않음 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description BACKOFFICE_KEY가 설정되지 않음 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

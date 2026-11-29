@@ -7,6 +7,8 @@ web은 빌드할 때 네이버 환율을 받아 `naver-fx.json`으로 배포하�
 - 한 번 읽은 값은 `ttl_seconds` 동안 다시 읽지 않는다. web 파일은 web을 배포할 때만 바뀐다.
 - 읽기 실패(시간 초과, HTTP 오류, 형식 오류, 600~1500원 범위 밖)는 다음 순서의 값으로 넘어간다.
 - 마지막으로 읽은 값은 메모리에만 있어 API를 재시작하면 지워진다.
+- `background=True`면 다시 읽을 때가 된 요청도 기다리지 않는다. 읽기는 별도 스레드에서 하고, 그동안은 이전 값을
+  쓴다. 서버 시작 때 `refresh()`로 한 번 읽어 두면 첫 요청부터 web 값을 쓴다.
 """
 
 import logging
@@ -43,6 +45,7 @@ class FxProvider:
         timeout_seconds: float = 2,
         fetch: Callable[[str, float], object] = fetch_json,
         clock: Callable[[], float] = time.monotonic,
+        background: bool = False,
     ) -> None:
         self._url = url
         self._snapshot = snapshot
@@ -53,12 +56,22 @@ class FxProvider:
         self._last: Fx | None = None
         self._checked_at: float | None = None
         self._lock = threading.Lock()
+        self._background = background
+
+    def refresh(self) -> Fx:
+        """지금 web 파일을 읽고(기다린다) 쓸 환율을 돌려준다. 예외를 내지 않는다. 서버 시작 때 부른다."""
+        if not self._url:
+            return self._snapshot
+        with self._lock:
+            self._checked_at = self._clock()
+        self._store(self._url)
+        return self._last or self._snapshot
 
     def current(self) -> Fx:
         """지금 쓸 환율. 예외를 내지 않는다.
 
-        web 파일을 읽는 요청 하나만 기다리고, 그동안 들어온 다른 요청은 이전 값을 바로 쓴다.
-        실패해도 ttl 동안은 다시 시도하지 않는다. web이 내려가 있을 때 요청마다 기다리지 않게 한다.
+        web 파일을 읽는 요청 하나만 기다리고, 그동안 들어온 다른 요청은 이전 값을 바로 쓴다. `background`면 그
+        요청도 기다리지 않고 이전 값을 쓴다. 실패해도 ttl 동안은 다시 시도하지 않는다. web이 내려가 있을 때 요청마다 기다리지 않게 한다.
         """
         if not self._url:
             return self._snapshot
@@ -67,12 +80,20 @@ class FxProvider:
             due = self._checked_at is None or now - self._checked_at >= self._ttl
             if due:
                 self._checked_at = now
-        if due:
-            fresh = self._read(self._url)
-            if fresh is not None:
-                with self._lock:
-                    self._last = fresh
+        if due and self._background:
+            # 요청은 web 응답(최대 timeout_seconds)을 기다리지 않고 이전 값을 바로 쓴다.
+            threading.Thread(
+                target=self._store, args=(self._url,), name="fx-refresh", daemon=True
+            ).start()
+        elif due:
+            self._store(self._url)
         return self._last or self._snapshot
+
+    def _store(self, url: str) -> None:
+        fresh = self._read(url)
+        if fresh is not None:
+            with self._lock:
+                self._last = fresh
 
     def _read(self, url: str) -> Fx | None:
         try:

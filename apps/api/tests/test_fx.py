@@ -2,6 +2,7 @@
 
 import importlib
 import threading
+import time
 
 import httpx
 import pytest
@@ -217,3 +218,46 @@ def test_other_requests_do_not_wait_while_reading() -> None:
     release.set()
     reader.join(5)
     assert fx.current().krw_per_100_jpy == 844.1
+
+
+def test_background_read_does_not_wait() -> None:
+    started, release = threading.Event(), threading.Event()
+
+    def slow(url: str, timeout: float) -> object:
+        started.set()
+        release.wait(5)
+        return web_fx(844.1)
+
+    fx = FxProvider(URL, SNAPSHOT, fetch=slow, background=True)
+
+    # 읽을 때가 된 요청도 web 응답을 기다리지 않고 이전 값(스냅샷)을 바로 쓴다.
+    assert fx.current() == SNAPSHOT
+    assert started.wait(5)
+    assert fx.current() == SNAPSHOT
+    release.set()
+    for _ in range(100):
+        if fx.current().krw_per_100_jpy == 844.1:
+            break
+        time.sleep(0.01)
+    assert fx.current().krw_per_100_jpy == 844.1
+
+
+def test_background_reads_again_only_after_ttl() -> None:
+    web = FakeWeb(web_fx(844.1), web_fx(850.0))
+    clock = Clock()
+    fx = FxProvider(URL, SNAPSHOT, fetch=web, clock=clock, background=True)
+
+    assert fx.refresh().krw_per_100_jpy == 844.1
+    clock.now = 599
+    assert fx.current().krw_per_100_jpy == 844.1
+    assert web.calls == 1
+
+
+def test_refresh_reads_now_and_keeps_last_value_on_failure() -> None:
+    web = FakeWeb(web_fx(844.1), httpx.ConnectTimeout("timeout"))
+    fx = FxProvider(URL, SNAPSHOT, fetch=web, background=True)
+
+    assert fx.refresh().krw_per_100_jpy == 844.1
+    assert fx.refresh().krw_per_100_jpy == 844.1
+    assert FxProvider(None, SNAPSHOT, fetch=web).refresh() == SNAPSHOT
+    assert web.calls == 2

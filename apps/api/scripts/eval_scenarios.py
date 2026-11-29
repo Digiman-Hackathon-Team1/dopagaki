@@ -108,6 +108,8 @@ NEW_CLINIC_REASON = (
 )
 # 도구 사이 모델 왕복(이슈 #72) 전후 비교용 시나리오. 기본 평가에는 넣지 않는다.
 ROUNDTRIP = ("s8", "s9", "s10")
+# 일정 질문(plan_trip) 응답 시간 측정용 시나리오(이슈 #116). 기본 평가에는 넣지 않는다.
+PLAN = ("s15", "s16", "s17", "s18")
 
 SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
@@ -428,6 +430,65 @@ SCENARIOS: tuple[Scenario, ...] = (
             ),
         ),
     ),
+    # s15~s18: 일정 질문(plan_trip). 느리다고 보고된 사례로 응답 시간을 잰다(이슈 #116). --only로 돌린다.
+    Scenario(
+        "s15",
+        "일정(고민)",
+        "ko",
+        "여행 기간과 고민만 말하고 일정을 부탁함. 사용자가 느리다고 보고한 질문",
+        (
+            Turn(
+                "2박 3일 서울 여행이에요. 모공이랑 탄력이 고민인데 일정을 짜 주세요.",
+                must_call=("plan_trip",),
+                safety_stop=False,
+            ),
+        ),
+    ),
+    Scenario(
+        "s16",
+        "일정(고민, 일본어)",
+        "ja",
+        "s15를 일본어로",
+        (
+            Turn(
+                # 2박 3일 서울 여행이에요. 모공과 탄력이 신경 쓰여요. 일정을 짜 주세요.
+                "2泊3日のソウル旅行です。毛穴とハリが気になります。スケジュールを立ててください。",
+                must_call=("plan_trip",),
+                safety_stop=False,
+            ),
+        ),
+    ),
+    Scenario(
+        "s17",
+        "일정(시술+숙소)",
+        "ko",
+        "시술 이름과 숙소를 말하고 일정을 부탁함",
+        (
+            Turn(
+                "2박 3일 서울 여행이에요. 숙소는 명동이고 리쥬란이랑 슈링크 받고 싶어요. 일정 짜 주세요.",
+                must_call=("plan_trip",),
+                safety_stop=False,
+            ),
+        ),
+    ),
+    Scenario(
+        "s18",
+        "일정 뒤 예약",
+        "ko",
+        "s15 뒤 첫째 날 병원 예약 방법을 물음",
+        (
+            Turn(
+                "2박 3일 서울 여행이에요. 모공이랑 탄력이 고민인데 일정을 짜 주세요.",
+                must_call=("plan_trip",),
+                safety_stop=False,
+            ),
+            Turn(
+                "첫째 날 병원 예약은 어떻게 해요?",
+                must_call=("get_booking_options",),
+                safety_stop=False,
+            ),
+        ),
+    ),
 )
 
 
@@ -464,6 +525,18 @@ def _tool_default(tool_name: str, arg: str) -> object:
 def _turn_messages(messages: list) -> list:
     start = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
     return messages[start + 1 :]
+
+
+def select_scenarios(only: set[str] | None) -> list[Scenario]:
+    """돌릴 시나리오. 보조 시나리오(s2b 등 ID에 b가 붙은 것, 왕복 비교용 s8~s10, 일정 응답 시간용 s15~s18)는
+    --only로 고를 때만 돌린다."""
+    if only:
+        return [s for s in SCENARIOS if s.id in only]
+    return [
+        s
+        for s in SCENARIOS
+        if not (s.id.endswith("b") or s.id in ROUNDTRIP or s.id in PLAN)
+    ]
 
 
 def grade_turn(turn: Turn, body: dict, messages: list) -> dict:
@@ -759,13 +832,7 @@ def main() -> int:
         print("ANTHROPIC_API_KEY가 없다", file=sys.stderr)
         return 2
 
-    only = set(args.only.split(",")) if args.only else None
-    # 보조 시나리오(s2b 등 ID에 b가 붙은 것, 왕복 비교용 s8~s10)는 --only로 고를 때만 돌린다.
-    scenarios = [
-        s
-        for s in SCENARIOS
-        if (s.id in only if only else not (s.id.endswith("b") or s.id in ROUNDTRIP))
-    ]
+    scenarios = select_scenarios(set(args.only.split(",")) if args.only else None)
     judge = None
     if args.judge:
         assert settings.anthropic_api_key is not None  # get_agent가 위에서 확인했다

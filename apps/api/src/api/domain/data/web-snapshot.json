@@ -1,14 +1,14 @@
 {
   "sources": {
     "apps/web/src/data/prices.json": "16754d26947145c2fba85f88713a8473307e3684581b759ae83746df0e64e6d0",
-    "apps/web/src/lib/calc.ts": "3bd5c2b0242d6807b14d6384d03b193566400e9fc1f2a55ea1c42c71129c3d09",
+    "apps/web/src/lib/calc.ts": "af8e2579f5b226263b13b62f25c4d8826ae1e8b0568e0f8400c4182ee20f0eb3",
     "apps/web/src/lib/treatment-rules.ts": "7169d9b5c041f5393c94a58a900ed3fde201f7152fccb445c63471405fdd4548",
     "apps/web/src/lib/ai-rating.ts": "7c6e1f2ae5f210cf69c1fd1bbbf9c5d498ef48ddd38117041f347d20746ad76c",
     "apps/web/src/data/brand-reviews.ts": "980128657f2e23c325526892be114deded75a87c7dba18bc876a6bfdc27672c5",
     "apps/web/src/data/branch-reviews.ts": "6403b8be273caf3c88050aa15ca56c2a0f3cae24b15bd951d75853970e7b6ee3",
     "apps/web/src/data/clinic-channels.ts": "f6ceab88e075b3617cdb996ecb8b3bc7fc1941a6a5cc7d3b7f999229c3352113",
     "apps/web/src/data/official-proofs.ts": "879df0bb3ec116fc1faadf5537603d47d23d2c10fd39f85b795b893161c2c83b",
-    "apps/web/src/lib/clinic-helpers.ts": "2cbde3e04ba5e8ebce0c60b5b3dd204087a1dd5ec5c4568b70ccdc11cbbe05e7",
+    "apps/web/src/lib/clinic-helpers.ts": "e75e1493c646081e01b693d795b0dc662f56a531c669b6d4b4d2428a418cd64d",
     "apps/api/scripts/export-web-snapshot.mts": "92ff2260067a4946059bc2e0dbadc22781350a35097d863d2cc5ae2a3630121b",
     "apps/web/src/data/proof-hidden.ts": "749e8e26e15f1d9a99b68739987ff212c251665dc03a5d981ec6c43b7ed460a2"
   },

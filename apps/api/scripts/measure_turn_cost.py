@@ -11,8 +11,10 @@
 - LLM 호출마다의 토큰 수는 대화 기억에 남은 응답(`AIMessage.usage_metadata`)에서 읽는다. 서버 코드를 바꾸지
   않고 읽으므로, 캐싱을 넣기 전 코드로 기준값을 잴 수 있다. 빈 응답 재요청과 실패한 호출은 기록에 남지 않아
   세지 못하므로, 그런 일이 있었던 턴은 따로 표시한다.
-- LLM 호출과 도구 실행마다 걸린 시간은 그래프에 콜백을 붙여 잰다(이슈 #72). 서버 코드는 바꾸지 않고, 측정할 때만
-  그래프를 감싸 요청 설정에 콜백을 더한다. 콜백은 재요청·실패 호출도 세므로 호출 시간 수가 `llm_calls`보다 많을 수 있다.
+- LLM 호출과 도구 실행의 시각은 서버가 턴마다 남기는 구조화 로그(`api.agent.timing`, 이슈 #116)에서 읽는다.
+  호출마다 보낸 때·첫 조각·첫 글 조각(thinking이 끝난 때)·answer 칸 시작·끝을 남기므로, 턴 시간을 구간별로 나눈다
+  (`summary`의 "구간별 시간"). 로그는 재요청·실패 호출도 세므로 호출 수가 `llm_calls`보다 많을 수 있다.
+- 일정 질문(s15~s18)과 추천·비교를 함께 보려면 `--only s15,s16,s17,s18,s1,s9,s13`으로 돌린다(11/29 기준값과 같은 대본).
 - 비용 규칙: 모델이 Haiku가 아니면 실행하지 않는다. `--yes` 없이 실행하면 예상 턴 수와 비용만 출력한다.
   같은 대본을 반복할 때마다 새 사용자·새 대화로 시작하고, 요청은 하나씩 차례로 보낸다.
 """
@@ -28,13 +30,10 @@ import time
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Lock
-from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from eval_scenarios import SCENARIOS, Scenario, grade_turn
 from fastapi.testclient import TestClient
-from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage
 
 from api.agent.config import get_settings
@@ -76,74 +75,31 @@ class _GraphLogCounter(logging.Handler):
             self.failures += 1
 
 
-class _CallTimer(BaseCallbackHandler):
-    """LLM 호출과 도구 실행이 걸린 시간을 끝난 순서대로 모은다. 병렬 도구는 다른 스레드에서 끝날 수 있어 잠근다."""
+class _TimingCapture(logging.Handler):
+    """서버가 턴마다 남기는 턴 시간 로그(`api.agent.timing`)의 값을 모은다. 요청은 하나씩 보내므로 마지막 값이 이번 턴이다."""
 
     def __init__(self) -> None:
-        self._lock = Lock()
-        self._started: dict[UUID, tuple[float, str | None]] = {}
-        self.llm: list[float] = []
-        self.tools: list[dict] = []
+        super().__init__(level=logging.INFO)
+        self.records: list[dict] = []
 
     def reset(self) -> None:
-        with self._lock:
-            self._started.clear()
-            self.llm, self.tools = [], []
+        self.records = []
 
-    def _start(self, run_id: UUID, name: str | None = None) -> None:
-        with self._lock:
-            self._started[run_id] = (time.perf_counter(), name)
+    def emit(self, record: logging.LogRecord) -> None:
+        timing = getattr(record, "turn_timing", None)
+        if isinstance(timing, dict):
+            self.records.append(timing)
 
-    def _end(self, run_id: UUID, tool: bool) -> None:
-        with self._lock:
-            started = self._started.pop(run_id, None)
-            if started is None:
-                return
-            seconds = time.perf_counter() - started[0]
-            if tool:
-                self.tools.append({"name": started[1], "s": seconds})
-            else:
-                self.llm.append(seconds)
-
-    def on_chat_model_start(self, serialized, messages, *, run_id, **kwargs) -> None:
-        self._start(run_id)
-
-    def on_llm_end(self, response, *, run_id, **kwargs) -> None:
-        self._end(run_id, tool=False)
-
-    def on_llm_error(self, error, *, run_id, **kwargs) -> None:
-        self._end(run_id, tool=False)
-
-    def on_tool_start(self, serialized, input_str, *, run_id, **kwargs) -> None:
-        self._start(run_id, kwargs.get("name") or (serialized or {}).get("name"))
-
-    def on_tool_end(self, output, *, run_id, **kwargs) -> None:
-        self._end(run_id, tool=True)
-
-    def on_tool_error(self, error, *, run_id, **kwargs) -> None:
-        self._end(run_id, tool=True)
+    def last(self) -> dict | None:
+        return self.records[-1] if self.records else None
 
 
-class _TimedAgent:
-    """그래프를 감싸 invoke·stream 설정에 콜백을 더한다. 나머지(get_state 등)는 그래프에 그대로 넘긴다."""
-
-    def __init__(self, agent: Any, timer: _CallTimer) -> None:
-        self._agent = agent
-        self._timer = timer
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._agent, name)
-
-    def _config(self, config: dict | None) -> dict:
-        config = dict(config or {})
-        config["callbacks"] = [*(config.get("callbacks") or []), self._timer]
-        return config
-
-    def invoke(self, input: Any, config: dict | None = None, **kwargs: Any) -> Any:
-        return self._agent.invoke(input, self._config(config), **kwargs)
-
-    def stream(self, input: Any, config: dict | None = None, **kwargs: Any) -> Any:
-        return self._agent.stream(input, self._config(config), **kwargs)
+def attach_timing(capture: _TimingCapture) -> None:
+    """서비스 로거에 붙인다. 앱 설정과 관계없이 INFO가 오도록 이 로거 단계를 맞춘다."""
+    service_logger = logging.getLogger("api.agent.service")
+    service_logger.addHandler(capture)
+    if service_logger.getEffectiveLevel() > logging.INFO:
+        service_logger.setLevel(logging.INFO)
 
 
 def split_usage(usage: dict) -> dict[str, int]:
@@ -211,15 +167,15 @@ def _run_scenario(
     label: str,
     rep: int,
     log: _GraphLogCounter,
-    timer: _CallTimer | None = None,
+    timing: _TimingCapture | None = None,
 ) -> list[dict]:
     rows: list[dict] = []
     user_id = str(uuid4())
     thread_id: str | None = None
     for turn_no, turn in enumerate(scenario.turns, start=1):
         log.retries = log.failures = 0
-        if timer is not None:
-            timer.reset()
+        if timing is not None:
+            timing.reset()
         sent = time.perf_counter()
         with client.stream(
             "POST",
@@ -245,10 +201,12 @@ def _run_scenario(
         ai = _this_turn_ai(messages)
         grade = grade_turn(turn, body, messages)
         key = {"label": label, "rep": rep, "scenario": scenario.id, "turn": turn_no}
-        llm_s = list(timer.llm) if timer is not None else None
-        # 재요청·실패가 없으면 콜백이 잰 호출과 기록에 남은 응답이 같은 순서로 하나씩 맞는다.
-        matched = llm_s is not None and len(llm_s) == len(ai)
+        record = timing.last() if timing is not None else None
+        llm_t = record["llm"] if record is not None else None
+        # 재요청·실패가 없으면 로그의 호출과 기록에 남은 응답이 같은 순서로 하나씩 맞는다.
+        matched = llm_t is not None and len(llm_t) == len(ai)
         for call_idx, message in enumerate(ai):
+            t = llm_t[call_idx] if matched else None
             rows.append(
                 {
                     "kind": "call",
@@ -256,7 +214,8 @@ def _run_scenario(
                     "call_idx": call_idx,
                     "last": call_idx == len(ai) - 1,
                     "tools": [c["name"] for c in message.tool_calls],
-                    "llm_s": llm_s[call_idx] if matched else None,
+                    "llm_s": t["end"] - t["start"] if t else None,
+                    "t": t,
                     **split_usage(message.usage_metadata or {}),
                 }
             )
@@ -269,8 +228,17 @@ def _run_scenario(
                 "total_s": done_at - sent,
                 "has_delta": first_delta is not None,
                 "llm_calls": len(ai),
-                "llm_s": llm_s,
-                "tool_s": list(timer.tools) if timer is not None else None,
+                "llm_s": None
+                if llm_t is None
+                else [c["end"] - c["start"] for c in llm_t],
+                "tool_s": None
+                if record is None
+                else [
+                    {"name": x["name"], "s": x["end"] - x["start"]}
+                    for x in record["tools"]
+                ],
+                # 서버 로그 그대로(시각은 서버가 요청을 받은 때 기준). 구간별 시간은 이 값으로 나눈다.
+                "server": record,
                 "unrecorded_retries": log.retries,
                 "unrecorded_failures": log.failures,
                 "fallback": body["fallback"],
@@ -340,9 +308,9 @@ def run(args: argparse.Namespace) -> int:
 
     log = _GraphLogCounter()
     logging.getLogger("api.agent.graph").addHandler(log)
-    timer = _CallTimer()
-    timed = _TimedAgent(agent, timer)
-    app.dependency_overrides[get_agent] = lambda: timed
+    timing = _TimingCapture()
+    attach_timing(timing)
+    app.dependency_overrides[get_agent] = lambda: agent
     client = TestClient(app)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w") as out:
@@ -361,7 +329,7 @@ def run(args: argparse.Namespace) -> int:
         for rep in range(1, args.reps + 1):
             for scenario in scenarios:
                 rows = _run_scenario(
-                    client, agent, scenario, args.label, rep, log, timer
+                    client, agent, scenario, args.label, rep, log, timing
                 )
                 for row in rows:
                     out.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -459,6 +427,111 @@ def summarize_roundtrips(rows: list[dict]) -> dict:
     }
 
 
+def turn_phases(turn: dict) -> dict | None:
+    """턴 하나를 구간으로 나눈다(이슈 #116). 답을 쓰고 끝난 턴이 아니면 None.
+
+    시각은 모두 서버 로그 기준이다. 마지막 호출은 시작 순서로 마지막인(답을 쓴) 호출이다. 시세표 안내로 끝난
+    턴, 마지막 호출이 도구를 부른 턴(단계 한도·시간 상한으로 멈춤), 서버 로그가 없는 턴은 나누지 않는다.
+    - before_llm: 요청을 받아 첫 LLM 호출을 보내기까지
+    - middle_llm: 도구를 고르는 호출들의 시간 합. 실패한 호출과 빈 응답이라 다시 보낸 호출은 넣지 않는다
+    - tools: 도구 실행 시간 합
+    - between: 마지막 호출 전까지 위 셋에 들지 않는 시간(노드 사이 처리, 재요청한 호출 등)
+    - last_wait: 마지막 호출을 보내고 내용 있는 첫 조각이 오기까지(입력 처리·대기)
+    - last_thinking: 첫 조각부터 첫 글 조각까지(thinking). thinking이 없으면 0에 가깝다
+    - last_preamble: 첫 글 조각부터 answer 칸이 시작되기까지(응답 칸 JSON에서 answer 앞의 칸)
+    - sentence_wait: answer 시작부터 화면 첫 글자(delta)까지. 금액 검사 때문에 문장이 끝나길 기다린다
+    - after_text: 첫 글자부터 done을 보내기까지. 답변을 다 쓰고 카드가 나올 때까지 더 기다리는 시간
+    값을 잴 수 없는 구간(delta 없는 턴 등)은 None이다. last_reasoning은 사용량에 thinking 토큰이 없으면 None이다.
+    """
+    server = turn.get("server")
+    if not server or server.get("fallback") is not None:
+        return None
+    calls = [c for c in server.get("llm", []) if "error" not in c]
+    if not calls or calls[-1].get("tools"):
+        return None
+    last = calls[-1]
+    middle = [c for c in calls[:-1] if c.get("tools")]
+
+    def gap(a: float | None, b: float | None) -> float | None:
+        return None if a is None or b is None else b - a
+
+    first_delta = server.get("first_delta_s")
+    done = server.get("done_s") or server.get("total_s")
+    before_llm = calls[0]["start"]
+    middle_llm = sum(c["end"] - c["start"] for c in middle)
+    tools = sum(t["end"] - t["start"] for t in server.get("tools", []))
+    return {
+        "before_llm": before_llm,
+        "middle_llm": middle_llm,
+        "tools": tools,
+        "between": last["start"] - before_llm - middle_llm - tools,
+        "last_llm": last["end"] - last["start"],
+        "last_wait": gap(last["start"], last.get("first")),
+        "last_thinking": gap(last.get("first"), last.get("text")),
+        "last_preamble": gap(last.get("text"), last.get("answer")),
+        "sentence_wait": gap(last.get("answer"), first_delta),
+        "after_text": gap(first_delta, done),
+        "last_reasoning": last.get("reasoning"),
+    }
+
+
+PHASES = (
+    ("before_llm", "첫 호출 전"),
+    ("middle_llm", "도구 고르는 호출(합)"),
+    ("tools", "도구 실행(합)"),
+    ("between", "노드 사이"),
+    ("last_wait", "마지막 호출 첫 조각까지"),
+    ("last_thinking", "thinking"),
+    ("last_preamble", "answer 앞 칸"),
+    ("sentence_wait", "문장 대기"),
+    ("after_text", "첫 글자 뒤 done까지"),
+)
+
+
+def summarize_phases(rows: list[dict]) -> dict:
+    """구간별 중앙값과 마지막 호출의 thinking 여부별 첫 글자 시간(이슈 #116)."""
+    turns = [r for r in rows if r["kind"] == "turn"]
+    phases = [(t, p) for t in turns if (p := turn_phases(t)) is not None]
+
+    def median(values: list[float]) -> float | None:
+        return statistics.median(values) if values else None
+
+    # thinking 토큰 수를 모르는 턴(None)은 어느 쪽에도 넣지 않는다.
+    thinking = [t["ttft_s"] for t, p in phases if (p["last_reasoning"] or 0) > 0]
+    plain = [t["ttft_s"] for t, p in phases if p["last_reasoning"] == 0]
+    return {
+        "turns": len(turns),
+        "timed": len(phases),
+        **{
+            key: median([p[key] for _, p in phases if p[key] is not None])
+            for key, _ in PHASES
+        },
+        "last_thinking_turns": len(thinking),
+        "reasoning_unknown": sum(p["last_reasoning"] is None for _, p in phases),
+        "ttft_thinking": median(thinking),
+        "ttft_plain": median(plain),
+    }
+
+
+def _phase_table(groups: dict[str, list[dict]]) -> list[str]:
+    head = " | ".join(name for _, name in PHASES)
+    lines = [
+        f"| | 턴(구간 잰 턴) | 첫 글자 | {head} | 마지막 호출 thinking 턴 | 첫 글자(thinking 있음 / 없음) |",
+        "| --- | --- | --- | " + " | ".join("---" for _ in PHASES) + " | --- | --- |",
+    ]
+    for name, rows in groups.items():
+        s = summarize_phases(rows)
+        turns = [r for r in rows if r["kind"] == "turn"]
+        ttft = statistics.median([t["ttft_s"] for t in turns]) if turns else None
+        cells = " | ".join(_sec(s[key]) for key, _ in PHASES)
+        lines.append(
+            f"| {name} | {s['turns']}({s['timed']}) | {_sec(ttft)} | {cells} "
+            f"| {s['last_thinking_turns']}/{s['timed']} "
+            f"| {_sec(s['ttft_thinking'])} / {_sec(s['ttft_plain'])} |"
+        )
+    return lines
+
+
 def _sec(value: float | None) -> str:
     return "-" if value is None else f"{value:.1f}초"
 
@@ -540,6 +613,11 @@ def summary(args: argparse.Namespace) -> int:
         for row in rows:
             per_scenario[f"{row['scenario']} {label}"].append(row)
     print("\n".join(_table(dict(sorted(per_scenario.items())))))
+
+    print("\n구간별 시간(중앙값, 이슈 #116)\n")
+    print("\n".join(_phase_table(by_label)))
+    print()
+    print("\n".join(_phase_table(dict(sorted(per_scenario.items())))))
 
     print("\n도구 사이 왕복(이슈 #72)\n")
     print("\n".join(_roundtrip_table(by_label)))
