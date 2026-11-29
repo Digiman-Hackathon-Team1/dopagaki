@@ -369,6 +369,8 @@ class _Turn:
     early: ChatResponse | None
     # 잠금을 잡은 대화 목록. 잡았으면 _end에서 같은 목록에 푼다. 못 잡았으면 None.
     conversations: Conversations | None
+    # early로 끝낼 때 이 대화가 대화 기억에 있는지. 턴 시작 때 읽은 상태로 정한다. 모르면 None이고 _end가 읽는다.
+    stored: bool | None = None
 
 
 class ChatService:
@@ -401,6 +403,7 @@ class ChatService:
     def chat(self, body: ChatRequest) -> ChatResponse:
         turn = self._begin(*self._open(body), body)
         response: ChatResponse | None = None
+        ran = False
         try:
             if turn.early is not None:
                 response = turn.early
@@ -412,9 +415,11 @@ class ChatService:
                 response = fallback_response(turn.thread_id, turn.lang, "error")
                 return response
             response = self._respond(state, turn.thread_id, turn.lang)
+            ran = True
             return response
         finally:
-            self._end(turn, body, response)
+            # 그래프가 끝까지 돌았으면 대화 기억에 남아 있으므로 다시 읽지 않는다.
+            self._end(turn, body, response, stored=True if ran else None)
 
     def stream(self, body: ChatRequest) -> Iterator[ChatStreamEvent]:
         gen = self._stream(body)
@@ -435,26 +440,38 @@ class ChatService:
         yield ChatStreamStart(type="start", thread_id=thread_id)
         turn = self._begin(thread_id, key, config, body)
         sent: ChatResponse | None = None
+        ran: list[bool] = []
         try:
             # 연결이 끊겨 이 generator가 닫히면 안쪽 스트림(그래프 실행)도 바로 닫는다(yield from과 같게).
-            with closing(self._stream_turn(turn, body)) as events:
+            with closing(self._stream_turn(turn, body, ran)) as events:
                 for event in events:
                     if isinstance(event, ChatStreamDone):
                         sent = event.response
                     yield event
         finally:
-            self._end(turn, body, sent)
+            self._end(turn, body, sent, stored=True if ran else None)
 
-    def _stream_turn(self, turn: _Turn, body: ChatRequest) -> Iterator[ChatStreamEvent]:
+    def _stream_turn(
+        self, turn: _Turn, body: ChatRequest, ran: list[bool]
+    ) -> Iterator[ChatStreamEvent]:
+        """그래프가 끝까지 돌면 ran에 True를 넣는다(_end가 대화 기억을 다시 읽지 않게)."""
         if turn.early is not None:
             yield ChatStreamDone(type="done", response=turn.early)
             return
-        answers = _AnswerStream(lambda: self._known_amounts(turn.config))
+        # 단계가 끝날 때마다 받는 그래프 상태(values). 대화 기억을 다시 읽지 않고 금액 대조와 응답 조립에 쓴다.
+        latest: dict = {}
+        answers = _AnswerStream(lambda: known_amounts(latest.get("messages", [])))
         progress = _ProgressStream()
         try:
-            for chunk, meta in self._agent.stream(
-                self._input(body, turn.lang), turn.config, stream_mode="messages"
+            for mode, data in self._agent.stream(
+                self._input(body, turn.lang),
+                turn.config,
+                stream_mode=["messages", "values"],
             ):
+                if mode == "values":
+                    latest = data
+                    continue
+                chunk, meta = data
                 if meta.get("langgraph_node") != "agent" or not isinstance(
                     chunk, AIMessageChunk
                 ):
@@ -463,7 +480,8 @@ class ChatService:
                     yield ChatStreamProgress(type="progress", stage=stage)
                 if text := answers.feed(chunk):
                     yield ChatStreamDelta(type="delta", text=text)
-            state = self._agent.get_state(turn.config).values
+            state = latest or self._agent.get_state(turn.config).values
+            ran.append(True)
         except Exception:
             logger.exception("에이전트 실행 실패")
             yield ChatStreamDone(
@@ -508,13 +526,24 @@ class ChatService:
                 early=fallback_response(thread_id, lang, "busy"),
                 conversations=None,
             )
+        stored: bool | None = None
         try:
-            lang = self._turn_lang(config, body)
-            early = self._early_reply(thread_id, key, config, body, lang)
+            # 대화 기억은 턴 시작 때 한 번만 읽는다. 대화가 길수록 읽을 때마다 기록 전체를 되살리는 비용이 든다.
+            state = (
+                self._agent.get_state(config).values if self._agent is not None else {}
+            )
+            lang = self._turn_lang(state, body)
+            early = self._early_reply(thread_id, key, config, body, lang, state)
+            # 데모 녹화 응답(fallback 없음)은 대화 기억에 녹화 턴을 넣는다.
+            stored = self._agent is not None and (
+                bool(state.get("messages"))
+                or (early is not None and early.fallback is None)
+            )
         except Exception:
             # 잠금을 잡은 뒤라 예외를 그대로 올리면 잠금이 풀리지 않는다. 시세표 안내로 끝내고 _end가 푼다.
             logger.exception("턴 시작 처리 실패")
             early = fallback_response(thread_id, lang, "error")
+            stored = None
         return _Turn(
             thread_id=thread_id,
             key=key,
@@ -522,15 +551,13 @@ class ChatService:
             lang=lang,
             early=early,
             conversations=registry,
+            stored=stored if early is not None else None,
         )
 
-    def _turn_lang(self, config: dict, body: ChatRequest) -> Lang:
-        """1차 판별(설계 문서 2장). 직전 턴 응답 언어는 대화 기억에 남은 값이다."""
-        previous = (
-            self._agent.get_state(config).values.get("answered_lang")
-            if self._agent is not None
-            else None
-        )
+    @staticmethod
+    def _turn_lang(state: dict, body: ChatRequest) -> Lang:
+        """1차 판별(설계 문서 2장). 직전 턴 응답 언어는 대화 기억(state)에 남은 값이다."""
+        previous = state.get("answered_lang")
         if detect_lang(body.message):
             source = "message"
         elif previous:
@@ -543,17 +570,25 @@ class ChatService:
         return lang
 
     def _early_reply(
-        self, thread_id: UUID, key: str, config: dict, body: ChatRequest, lang: Lang
+        self,
+        thread_id: UUID,
+        key: str,
+        config: dict,
+        body: ChatRequest,
+        lang: Lang,
+        state: dict,
     ) -> ChatResponse | None:
-        """그래프 없이 끝낼 턴이면 그 응답(턴 상한·데모·키 없음·하루 한도), 아니면 None."""
+        """그래프 없이 끝낼 턴이면 그 응답(턴 상한·데모·키 없음·하루 한도), 아니면 None.
+
+        state는 턴 시작 때 읽은 대화 기억이다.
+        """
         if self._agent is not None and (
-            count_turns(self._agent.get_state(config).values.get("messages", []))
-            >= self._settings.agent_max_turns
+            count_turns(state.get("messages", [])) >= self._settings.agent_max_turns
         ):
             logger.warning("한 대화의 최대 턴 수를 넘어 새 대화를 안내한다")
             return fallback_response(thread_id, lang, "turn_limit")
         if self._settings.agent_demo_cache and (
-            demo := self._demo_reply(config, key, body, thread_id, lang)
+            demo := self._demo_reply(config, key, body, thread_id, lang, state)
         ):
             return demo
         if self._agent is None:
@@ -569,7 +604,11 @@ class ChatService:
         return None
 
     def _end(
-        self, turn: _Turn, body: ChatRequest, response: ChatResponse | None
+        self,
+        turn: _Turn,
+        body: ChatRequest,
+        response: ChatResponse | None,
+        stored: bool | None = None,
     ) -> None:
         """잠금을 풀고, 대화 기억에 남은 대화면 이번 턴을 보관소에도 넣는다(#94).
 
@@ -580,11 +619,17 @@ class ChatService:
         if turn.conversations is None:
             return
         saver = self._agent.checkpointer if self._agent is not None else None
-        try:
-            stored = saver is not None and saver.get_tuple(turn.config) is not None
-        except Exception:
-            logger.exception("대화 기억을 읽지 못했다")
+        if stored is None:
+            stored = turn.stored
+        if saver is None:
             stored = False
+        elif stored is None:
+            # 그래프가 도중에 실패한 턴처럼 남았는지 모를 때만 읽는다.
+            try:
+                stored = saver.get_tuple(turn.config) is not None
+            except Exception:
+                logger.exception("대화 기억을 읽지 못했다")
+                stored = False
         if stored and response is not None:
             try:
                 self._threads.append(
@@ -616,10 +661,6 @@ class ChatService:
     def _input(body: ChatRequest, lang: Lang) -> dict:
         return {"messages": [HumanMessage(body.message)], "lang": lang}
 
-    def _known_amounts(self, config: dict) -> set:
-        """지금까지 대화 기억에 남은 도구 결과·사용자 메시지의 금액(finalize와 같은 기준)."""
-        return known_amounts(self._agent.get_state(config).values.get("messages", []))
-
     @staticmethod
     def _respond(state: dict, thread_id: UUID, lang: Lang) -> ChatResponse:
         """lang은 1차 판별 언어다. 답을 냈으면 finalize가 상태에 남긴 실제 답의 언어를 쓴다."""
@@ -642,7 +683,13 @@ class ChatService:
         )
 
     def _demo_reply(
-        self, config: dict, key: str, body: ChatRequest, thread_id: UUID, lang: Lang
+        self,
+        config: dict,
+        key: str,
+        body: ChatRequest,
+        thread_id: UUID,
+        lang: Lang,
+        state: dict,
     ) -> ChatResponse | None:
         """대본과 같은 메시지면 녹화 응답(설계 문서 13장 데모 고정, ADR 0015). 아니면 None.
 
@@ -652,9 +699,7 @@ class ChatService:
         """
         agent = self._agent
         try:
-            is_new = body.thread_id is None or (
-                agent is None or not agent.get_state(config).values.get("messages")
-            )
+            is_new = body.thread_id is None or not state.get("messages")
             # 녹화본은 1차 판별 언어로 찾는다. 메시지 글자로 언어가 정해지면 화면 언어가 달라도 같은 녹화본이다
             # ("Rejuran?"처럼 정해지지 않는 첫 메시지는 화면 언어로 찾는다).
             hit = demo_sessions.take(load_demo(), key, is_new, body.message, lang)
