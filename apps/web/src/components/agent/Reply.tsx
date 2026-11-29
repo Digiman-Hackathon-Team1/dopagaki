@@ -992,6 +992,7 @@ export function Reply({
   reply,
   send,
   lang,
+  wasStreamed = false,
   savedIds,
   onToggleSaveClinic,
   onOpenClinic,
@@ -1000,6 +1001,7 @@ export function Reply({
   lang: Lang;
   reply: Schemas['ChatResponse'];
   send: Send;
+  wasStreamed?: boolean;
   savedIds?: string[];
   onToggleSaveClinic?: (placeId: string, menuIds?: string[]) => void;
   onOpenClinic?: (placeId: string, menuIds: string[], options?: { booking?: boolean }) => void;
@@ -1046,7 +1048,7 @@ export function Reply({
   return (
     <div className="agent-reply">
       {(reply.conditionSummary || reply.answer) && (
-        <div className="dopa-agent-prose-block">
+        <div className={`dopa-agent-prose-block${wasStreamed ? ' is-from-stream' : ''}`}>
           {reply.conditionSummary && <p className="agent-summary">{reply.conditionSummary}</p>}
           {reply.answer && <AnswerText text={reply.answer} />}
         </div>
@@ -1080,8 +1082,8 @@ export function Reply({
               return (
                 <BlurFade
                   key={card.searchId + ':' + card.cardId}
-                  delay={Math.min(idx, 3) * 0.04}
-                  duration={0.26}
+                  delay={Math.min(idx, 3) * 0.05}
+                  duration={0.28}
                   offset={8}
                   direction="up"
                 >

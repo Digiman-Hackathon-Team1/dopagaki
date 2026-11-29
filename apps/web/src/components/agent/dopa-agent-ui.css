@@ -2919,19 +2919,22 @@
   }
 }
 
-.dopa-chat-shell .agent-turn {
-  animation: dopa-turn-enter 0.2s cubic-bezier(0.23, 1, 0.32, 1) both;
-}
-
 .dopa-chat-shell .agent-reply,
 .dopa-chat-shell .agent-status {
   scroll-margin-top: 72px;
 }
 
 .dopa-chat-shell .agent-streaming[aria-busy='true'] .agent-markdown > :last-child::after {
+  content: '';
   display: inline-block;
-  color: var(--color-accent);
-  animation: dopa-cursor-blink 0.9s steps(1, end) infinite;
+  width: 2px;
+  height: 1em;
+  margin-left: 3px;
+  vertical-align: -0.15em;
+  border-radius: 1px;
+  background: var(--color-accent);
+  color: transparent;
+  animation: dopa-cursor-blink 0.9s steps(2, start) infinite;
 }
 
 /* Rounded soft-pink editorial condition-summary pill */
@@ -3134,8 +3137,9 @@
   }
 }
 
-/* Crisp Zero-Blur Dopamine Pop Reveal when final Reply settles */
-.dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-prose-block,
+/* Crisp Zero-Blur Dopamine Pop Reveal when final Reply settles (skip prose re-flash if already streamed) */
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-prose-block:not(.is-from-stream),
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-prose-block.is-from-stream > .agent-summary,
 .dopa-chat-shell .agent-reply:not(.agent-streaming) > .agent-summary,
 .dopa-chat-shell .agent-reply:not(.agent-streaming) > .agent-markdown,
 .dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-ctx-strip {
@@ -3176,9 +3180,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dopa-chat-shell .agent-turn,
   .dopa-chat-shell .agent-streaming[aria-busy='true'] .agent-markdown > :last-child::after,
-  .dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-prose-block,
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-prose-block:not(.is-from-stream),
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-prose-block.is-from-stream > .agent-summary,
   .dopa-chat-shell .agent-reply:not(.agent-streaming) > .agent-summary,
   .dopa-chat-shell .agent-reply:not(.agent-streaming) > .agent-markdown,
   .dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-ctx-strip,
