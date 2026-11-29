@@ -2038,3 +2038,792 @@
     animation: none !important;
   }
 }
+
+
+/* ── 4. Minimal Editorial Chat Shell, Hero & Floating Glass Pill Composer ─── */
+.dopa-chat-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: calc(100dvh - 148px);
+  padding: 2px 0 8px;
+}
+
+.dopa-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 2px 10px;
+  border-bottom: 1px solid var(--color-rule);
+}
+
+.dopa-chat-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dopa-chat-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--color-line);
+  background: var(--color-paper);
+  flex-shrink: 0;
+}
+
+.dopa-chat-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.dopa-chat-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--color-ink);
+  white-space: nowrap;
+}
+
+.dopa-chat-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-soft);
+  color: var(--color-soft-ink-strong);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.dopa-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dopa-memory-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--color-line);
+  background: var(--color-paper);
+  color: var(--color-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.dopa-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-line);
+  background: var(--color-paper);
+  color: var(--color-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.dopa-chat-scroll {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.dopa-chat-content {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 12px 0 14px;
+}
+
+/* Welcome Empty State */
+.dopa-welcome {
+  display: grid;
+  gap: 8px;
+  padding: 8px 2px 4px;
+}
+
+.dopa-welcome-eyebrow {
+  margin: 0;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--color-accent);
+}
+
+.dopa-welcome-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.28;
+  letter-spacing: -0.03em;
+  color: var(--color-ink);
+  white-space: pre-line;
+}
+
+.dopa-welcome-sub {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--color-muted);
+  word-break: var(--word-break-cjk);
+}
+
+.dopa-starters-block {
+  display: grid;
+  gap: 6px;
+}
+
+.dopa-starters-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-muted);
+  padding-left: 2px;
+}
+
+.dopa-starters {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 5px;
+}
+
+.dopa-starter-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--color-line);
+  background: var(--color-paper);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.12s ease;
+}
+
+.dopa-starter-chip.is-featured {
+  border-color: rgb(194 41 138 / 0.34);
+  background: #fff9fc;
+}
+
+.dopa-starter-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: var(--color-soft);
+  color: var(--color-accent);
+  flex-shrink: 0;
+}
+
+.dopa-starter-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.dopa-starter-chip.is-featured .dopa-starter-icon {
+  background: var(--color-accent);
+  color: #fff;
+}
+
+.dopa-starter-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.dopa-starter-tag {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--color-accent);
+  line-height: 1.15;
+}
+
+.dopa-starter-text {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.32;
+  color: var(--color-ink);
+  word-break: var(--word-break-cjk);
+}
+
+/* Thread & Dark Navy Editorial User Bubble inside Minimal Shell */
+.dopa-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.dopa-chat-shell .agent-turn {
+  scroll-margin-top: 72px;
+}
+
+.dopa-chat-shell .agent-turn + .agent-turn {
+  margin-top: 0;
+}
+
+.dopa-chat-shell .agent-user {
+  max-width: min(86%, 100%);
+  margin: 0 0 12px auto;
+  padding: 10px 14px;
+  border-radius: 18px 18px 4px 18px;
+  background: var(--color-ink);
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  word-break: var(--word-break-cjk);
+  overflow-wrap: anywhere;
+}
+
+.dopa-chat-shell .agent-user-answers {
+  padding: 12px 15px;
+}
+
+.dopa-chat-shell .agent-user-answers dt {
+  font-size: 11.5px;
+  color: rgb(255 255 255 / 0.78);
+}
+
+.dopa-chat-shell .agent-user-answers dd {
+  margin: 3px 0 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #fff;
+}
+
+/* Sticky Glass Pill Composer */
+.dopa-composer {
+  position: sticky;
+  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  margin-top: auto;
+  width: 100%;
+  padding: 12px 0 4px;
+  background: linear-gradient(to top, rgb(255 247 251 / 0.98) 72%, rgb(255 247 251 / 0));
+  z-index: 25;
+}
+
+.dopa-composer-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 16px;
+  border-radius: 999px;
+  border: 1px solid rgb(238 196 220 / 0.9);
+  background: rgb(255 255 255 / 0.9);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 8px 28px rgb(31 42 107 / 0.1);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.dopa-composer-pill:focus-within {
+  border-color: var(--color-accent);
+  box-shadow: 0 8px 28px rgb(194 41 138 / 0.14);
+}
+
+.dopa-composer-pill input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink);
+  /* 16px prevents iOS Safari automatic pinch-zoom & horizontal pan on focus */
+  font-size: 16px;
+  line-height: 1.35;
+  font-weight: 500;
+  outline: none;
+}
+
+.dopa-composer-pill input::placeholder {
+  font-size: 13px;
+  color: var(--color-muted);
+  opacity: 0.78;
+}
+
+.dopa-send-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--color-accent);
+  color: #fff;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: opacity 0.15s ease, transform 0.12s ease;
+}
+
+.dopa-send-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.dopa-send-btn:not(:disabled):active {
+  transform: scale(0.93);
+}
+
+.dopa-composer-note {
+  margin: 5px 0 0;
+  padding: 0 14px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--color-muted);
+}
+
+.dopa-composer-note[role='alert'] {
+  color: var(--color-error);
+  font-weight: 600;
+}
+
+/* ── 5. Inline Touch-to-Select Follow-up Question Card ───────────────────── */
+.dopa-iq-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 16px;
+  border: 1px solid #eed6e5;
+  background: linear-gradient(180deg, #ffffff 0%, #fffbfd 100%);
+  box-shadow:
+    0 1px 2px rgb(31 42 107 / 0.03),
+    0 8px 24px rgb(194 41 138 / 0.06);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.agent-reply .dopa-iq-card button {
+  margin: 0;
+}
+
+.dopa-iq-done-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.dopa-iq-done-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #efd6e6;
+  background: #faf3f8;
+  color: var(--color-ink);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  cursor: pointer;
+  transition: background-color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out);
+}
+
+.dopa-iq-done-ico {
+  color: var(--color-accent);
+  flex-shrink: 0;
+}
+
+.dopa-iq-edit-ico {
+  color: var(--color-muted);
+  opacity: 0.72;
+  margin-left: 1px;
+}
+
+.dopa-iq-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+.dopa-iq-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dopa-iq-head-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dopa-iq-kicker {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #fff0f8;
+  color: var(--color-accent);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.3;
+}
+
+.dopa-iq-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dopa-iq-dot {
+  width: 6px;
+  height: 5px;
+  border-radius: 999px;
+  background: #ebd8e5;
+  transition: width var(--dur-short) var(--ease-out), background-color var(--dur-short) var(--ease-out);
+}
+
+.dopa-iq-dot.is-done {
+  background: #f39ac9;
+}
+
+.dopa-iq-dot.is-now {
+  width: 18px;
+  background: var(--color-accent);
+}
+
+.dopa-iq-step-num {
+  margin-left: 4px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--color-accent);
+  letter-spacing: -0.01em;
+}
+
+.dopa-iq-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.38;
+  color: var(--color-ink);
+  word-break: var(--word-break-cjk);
+  text-wrap: pretty;
+}
+
+.dopa-iq-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+
+.dopa-iq-chips.is-stacked {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.dopa-iq-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 7px 14px;
+  border-radius: 11px;
+  border: 1px solid #e6d7e2;
+  background: #ffffff;
+  color: var(--color-ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  text-align: center;
+  box-shadow: 0 1px 0 rgb(31 42 107 / 0.05);
+  cursor: pointer;
+  max-width: 100%;
+  word-break: var(--word-break-cjk);
+  overflow-wrap: anywhere;
+  transition:
+    background-color var(--dur-short) var(--ease-out),
+    border-color var(--dur-short) var(--ease-out),
+    color var(--dur-short) var(--ease-out),
+    box-shadow var(--dur-short) var(--ease-out);
+}
+
+.dopa-iq-chip.is-wide {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  padding: 10px 13px;
+}
+
+.dopa-iq-chip-lbl {
+  min-width: 0;
+}
+
+.dopa-iq-chip-arrow {
+  flex-shrink: 0;
+  color: #b7a7c0;
+  transition: transform var(--dur-short) var(--ease-out), color var(--dur-short) var(--ease-out);
+}
+
+.dopa-iq-chip.is-selected {
+  border-color: var(--color-ink);
+  background: var(--color-ink);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgb(31 42 107 / 0.18);
+}
+
+.dopa-iq-chip.is-selected .dopa-iq-chip-arrow {
+  color: #ff8dc7;
+  transform: translateX(2px);
+}
+
+.dopa-iq-check {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 5px;
+  border: 1.5px solid #d5c4d2;
+  background: #ffffff;
+  color: #ffffff;
+  flex-shrink: 0;
+  transition: background-color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out);
+}
+
+.dopa-iq-check.is-on {
+  border-color: #ff5ea8;
+  background: #ff5ea8;
+  color: #ffffff;
+}
+
+.dopa-iq-chip.is-direct {
+  border-style: dashed;
+  border-color: #d8c2d2;
+  background: #fcf8fb;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: none;
+  padding: 7px 12px;
+}
+
+.dopa-iq-chip.is-direct.is-open {
+  border-style: solid;
+  border-color: var(--color-accent);
+  background: #fff2fa;
+  color: var(--color-accent);
+  font-weight: 700;
+}
+
+.dopa-iq-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 12px;
+  border: 1.5px solid #e9b9d6;
+  background: #ffffff;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.dopa-iq-input-row:focus-within {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px rgb(214 64 159 / 0.1);
+}
+
+.dopa-iq-input-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  outline: none;
+}
+
+.dopa-iq-input-row input::placeholder {
+  color: #afa2b8;
+  font-weight: 500;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .dopa-iq-input-row input {
+    /* 16px prevents iOS Safari automatic zoom on focus */
+    font-size: 16px;
+    height: 34px;
+  }
+}
+
+.dopa-iq-send-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 9px;
+  background: var(--color-ink);
+  color: #ffffff;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color var(--dur-short) var(--ease-out);
+}
+
+.dopa-iq-send-btn:disabled {
+  background: #ede6ec;
+  color: #b4a7ba;
+  cursor: default;
+}
+
+.dopa-iq-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #f4e6ef;
+}
+
+.dopa-iq-foot-hint {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.dopa-iq-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--color-ink);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color var(--dur-short) var(--ease-out);
+}
+
+.dopa-iq-confirm-btn:disabled {
+  background: #ede6ec;
+  color: #aba0b4;
+  cursor: default;
+}
+
+.dopa-iq-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #ff5ea8;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.dopa-iq-err {
+  color: var(--color-error);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.dopa-iq-receipt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid #efd7e6;
+  background: #ffffff;
+  color: var(--color-ink-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.dopa-iq-receipt-dot {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff0f8;
+  color: var(--color-accent);
+  flex-shrink: 0;
+}
+
+.dopa-iq-receipt-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .dopa-memory-btn:hover,
+  .dopa-reset-btn:hover {
+    color: var(--color-ink);
+    border-color: var(--color-accent);
+    background: var(--color-soft);
+  }
+  .dopa-starter-chip:hover {
+    border-color: var(--color-accent);
+  }
+  .dopa-iq-chip:not(.is-selected):not(.is-direct):hover {
+    border-color: var(--color-accent);
+    background: #fff7fb;
+  }
+  .dopa-iq-chip.is-direct:not(.is-open):hover {
+    border-color: var(--color-ink);
+    color: var(--color-ink);
+  }
+  .dopa-iq-done-chip:hover {
+    border-color: var(--color-accent);
+    background: #fff1f9;
+  }
+  .dopa-iq-send-btn:not(:disabled):hover,
+  .dopa-iq-confirm-btn:not(:disabled):hover {
+    background: var(--color-accent);
+  }
+}
