@@ -4,7 +4,8 @@
 
 | 파일 | 내용 | 만든 도구 |
 | --- | --- | --- |
-| `baseline-f114dd9.jsonl` | 기준값. 커밋 `f114dd9`, s15·s16·s17·s18·s1·s9·s13 × 3번(27턴), effort medium | `scripts/measure_turn_cost.py run` |
+| `baseline-c3150eb.jsonl` | 기준값. 커밋 `c3150eb`(이 PR을 #119 포함 develop에 합친 코드), s15·s16·s17·s18·s1·s9·s13 × 3번(27턴), effort medium | `scripts/measure_turn_cost.py run` |
+| `baseline-f114dd9.jsonl` | #119 전. 커밋 `f114dd9`, 같은 대본 × 3번 | 같음 |
 | `first-ec8a03a.jsonl` | 1차 측정. 커밋 `ec8a03a`(첫 조각 판정 수정 전), 같은 대본 × 3번 | 같음 |
 | `smoke-ec8a03a.jsonl` | 실제 스트림에서 구간이 나뉘는지 본 짧은 확인(s15·s1 × 1번) | 같음 |
 | `morning-medium-1.jsonl`, `morning-medium-2.jsonl` | 11/29 오전 임시 측정, effort medium 27턴씩. 앞 파일은 채점 칸이 없다 | 레포 밖 임시 스크립트(아래) |
