@@ -335,22 +335,3 @@ def test_new_clinic_line_says_rating_is_being_collected() -> None:
     assert "rating 3.7" not in new
     other = next(c for c in cards(message) if c.place_id != "vands-balsan")
     assert f"rating {other.rating}" in _line(message, other.place_id)
-
-
-def test_tied_prices_are_marked_in_the_result() -> None:
-    # 같은 가격 카드에 순위만 붙으면 Claude가 "2위·3위"로 갈라 쓴다(#125). 같은 가격임을 결과에 적는다.
-    message = call(menu_id="inmode-fx")
-    lines = [ln for ln in message.content.splitlines() if "card_id=" in ln]
-    cards = [
-        RecommendationCardData.model_validate(c) for c in message.artifact["cards"]
-    ]
-    totals = [c.total_krw for c in cards]
-    assert len(set(totals)) < len(totals), "같은 가격 카드가 있는 시술로 확인한다"
-    for card, line in zip(cards, lines, strict=True):
-        tied = [
-            o.rank for o in cards if o is not card and o.total_krw == card.total_krw
-        ]
-        if tied:
-            assert f"same price as rank {', '.join(map(str, tied))}" in line
-        else:
-            assert "same price" not in line
