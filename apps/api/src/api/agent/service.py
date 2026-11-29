@@ -62,6 +62,9 @@ from api.agent.schemas import (
 )
 from api.agent.threads import ThreadStore, get_thread_store, thread_key
 from api.agent.tools import TOOLS
+from api.agent.tools.search_clinics import get_fx_provider
+from api.domain.catalog import get_catalog
+from api.domain.jp_names import get_jp_names
 from api.domain.locations import get_locations
 from api.domain.profile import ProfileStore
 
@@ -306,6 +309,34 @@ def get_agent(
         settings.agent_turn_timeout_seconds,
         settings.agent_prompt_cache,
     )
+
+
+def warm_up(settings: AgentSettings | None = None) -> None:
+    """서버를 시작할 때 첫 상담이 기다릴 준비를 미리 한다(main.py lifespan).
+
+    병원·가격·역·일본 시술명 데이터, 환율(web 파일을 기다려 한 번 읽는다), 그래프와 LLM 클라이언트를 만든다.
+    하나가 실패해도 서버는 뜨고, 그 준비는 원래대로 첫 요청 때 한다.
+    """
+    settings = settings or get_settings()
+    steps: list[tuple[str, Callable[[], object]]] = [
+        ("catalog", get_catalog),
+        ("locations", get_locations),
+        ("jp_names", get_jp_names),
+        ("fx", lambda: get_fx_provider().refresh()),
+        ("agent", lambda: get_agent(settings)),
+    ]
+    if settings.agent_demo_cache:
+        steps.append(("demo", load_demo))
+    for name, step in steps:
+        started = time.monotonic()
+        try:
+            step()
+        except Exception:
+            logger.exception("서버 시작 준비 실패: %s", name)
+            continue
+        logger.info(
+            "서버 시작 준비 %s: %.0fms", name, (time.monotonic() - started) * 1000
+        )
 
 
 def fallback_response(
