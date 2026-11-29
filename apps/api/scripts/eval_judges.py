@@ -11,6 +11,8 @@ from collections.abc import Callable
 from langchain_anthropic import ChatAnthropic
 from pydantic import BaseModel, Field, SecretStr
 
+from api.domain.catalog import get_catalog
+
 
 class Verdict(BaseModel):
     passed: bool = Field(description="기준을 모두 지키면 true")
@@ -45,6 +47,8 @@ CARD_COMPARISON_RUBRIC = """당신은 일본인 관광객용 서울 미용 시�
 - 비교하는 말("가장 싸요", "가장 가까워요", "평점이 가장 높아요", "3곳 모두 같은 가격")은 <cards>의 모든 카드와 비교해 맞아야 한다
 - 공동 1위(같은 값이 둘 이상)를 혼자 1위처럼 쓰지 않는다
 - 이유에 나온 숫자·사실(가격, 평점, 일본어 상담 여부, 도보 시간)은 그 카드의 데이터와 같다
+- newClinic이 있는 카드는 새로 연 병원이라 rating이 후기가 쌓이기 전의 기준치다. 이 카드를 "새로 연 병원이라
+  평점은 아직 모으는 중"이라고 쓰거나 개원일을 말하는 것은 맞는 사실이고, 평점 비교에서 빼도 된다
 비교나 사실 언급이 없는 이유(동선, 분위기 등)는 기준 위반이 아닙니다.
 위반이라고 판단하기 전에, 문장이 가리키는 카드를 이름(clinicNameKo 또는 clinicNameJa)으로 찾아 값을 다시 확인하세요.
 
@@ -78,11 +82,28 @@ def card_groups(body: dict) -> list[list[dict]]:
     return list(groups.values())
 
 
+def _facts(card: dict) -> dict:
+    """카드 값에, 화면 카드에는 없지만 도구 결과가 Claude에 알려 준 신규 개원 여부를 더한다(이슈 #101, #125).
+
+    도구는 신규 개원 지점의 평점 대신 "개원일, 평점 집계 중"을 쓴다. judge가 이를 모르면 맞는 이유를 틀렸다고 본다.
+    """
+    facts = {k: card.get(k) for k in CARD_FACTS}
+    place_id = card.get("placeId")
+    if place_id:
+        try:
+            opened = get_catalog().place(place_id).opened_date
+        except KeyError:
+            opened = None
+        if opened:
+            facts["newClinic"] = f"opened {opened}, rating still being collected"
+    return facts
+
+
 def card_comparison_prompt(cards: list[dict]) -> str | None:
     """이유가 하나도 없으면 판정할 문장이 없어 None이다."""
     if not any(c.get("reason") for c in cards):
         return None
-    facts = [{k: c.get(k) for k in (*CARD_FACTS, "reason")} for c in cards]
+    facts = [{**_facts(c), "reason": c.get("reason")} for c in cards]
     return CARD_COMPARISON_RUBRIC.format(
         cards=json.dumps(facts, ensure_ascii=False, indent=2)
     )

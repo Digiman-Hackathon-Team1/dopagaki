@@ -1,5 +1,6 @@
 """`scripts/measure_turn_cost.py`의 토큰 분해·비용·요약 계산과 가짜 LLM 한 바퀴(이슈 #59, #116)."""
 
+import argparse
 import logging
 import sys
 from pathlib import Path
@@ -13,12 +14,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from eval_scenarios import Scenario, Turn
 from measure_turn_cost import (
+    PRICES,
+    Variant,
     _GraphLogCounter,
     _run_scenario,
     _TimingCapture,
     attach_timing,
     input_cost,
+    interleaved,
+    output_cost,
     p90,
+    parse_variant,
     split_usage,
     summarize_phases,
     summarize_roundtrips,
@@ -86,6 +92,56 @@ def test_input_cost_weights_cache_write_and_read() -> None:
 
     # $0.10 × (1 + 1.25 + 2 + 0.1)
     assert input_cost(call) == pytest.approx(0.435)
+
+
+def test_cost_uses_the_model_of_the_call() -> None:
+    call = {
+        "model": "claude-sonnet-5-5",
+        "uncached": 1_000_000,
+        "cache_write_5m": 1_000_000,
+        "cache_write_1h": 0,
+        "cache_read": 1_000_000,
+        "output": 1_000_000,
+    }
+
+    # Sonnet 5.5: 입력 $2 × (1 + 1.25) + 캐시 읽기 $0.10, 출력 $10
+    assert input_cost(call) == pytest.approx(4.6)
+    assert output_cost(call) == pytest.approx(10.0)
+    # model이 없는 앞 버전 기록은 Haiku 단가다.
+    assert output_cost({**call, "model": None}) == pytest.approx(0.5)
+    assert set(PRICES) >= {"claude-haiku-5-5", "claude-sonnet-5-5"}
+
+
+def test_parse_variant_reads_label_model_and_effort() -> None:
+    assert parse_variant("sonnet-low=claude-sonnet-5-5:low") == Variant(
+        "sonnet-low", "claude-sonnet-5-5", "low"
+    )
+    for bad in (
+        "claude-haiku-5-5:low",
+        "a=claude-haiku-5-5",
+        "a=claude-haiku-5-5:fast",
+    ):
+        with pytest.raises(argparse.ArgumentTypeError):
+            parse_variant(bad)
+
+
+def test_interleaved_alternates_variant_order_per_scenario() -> None:
+    a, b = Variant("a", "m", "low"), Variant("b", "m", "medium")
+    s1 = Scenario("x1", "k", "ko", "g", (Turn("1"),))
+    s2 = Scenario("x2", "k", "ko", "g", (Turn("2"),))
+
+    order = [(rep, s.id, v.label) for rep, s, v in interleaved(2, [s1, s2], [a, b])]
+
+    assert order == [
+        (1, "x1", "a"),
+        (1, "x1", "b"),
+        (1, "x2", "b"),
+        (1, "x2", "a"),
+        (2, "x1", "a"),
+        (2, "x1", "b"),
+        (2, "x2", "b"),
+        (2, "x2", "a"),
+    ]
 
 
 def test_p90_is_nearest_rank() -> None:
@@ -178,10 +234,14 @@ def test_run_scenario_records_calls_and_stream_timing(
         (Turn("리쥬란 싼 곳"), Turn("귀국은 모레예요")),
     )
 
-    rows = _run_scenario(client, graph, scenario, "x", 1, _GraphLogCounter(), timing)
+    rows = _run_scenario(
+        client, graph, scenario, "x", 1, _GraphLogCounter(), timing, model="m"
+    )
 
     calls = [r for r in rows if r["kind"] == "call"]
     turns = [r for r in rows if r["kind"] == "turn"]
+    # 비용을 모델 단가로 셀 수 있게 기록마다 모델을 남긴다.
+    assert {r["model"] for r in rows} == {"m"}
     assert [(c["turn"], c["call_idx"], c["tools"]) for c in calls] == [
         (1, 0, ["search_clinics"]),
         (1, 1, []),

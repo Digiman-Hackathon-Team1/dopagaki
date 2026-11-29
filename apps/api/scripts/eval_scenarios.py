@@ -819,7 +819,10 @@ def main() -> int:
                             print(
                                 f"- {r['id']} 회차 {i} {j['judge']}: {j['explanation']}"
                             )
-        args.out.write_text(json.dumps(saved, ensure_ascii=False, indent=2))
+        # 다시 판정한 결과로 요약도 바꿔 저장한다. 바꾸지 않으면 파일의 요약이 이전 judge 숫자로 남는다.
+        args.out.write_text(
+            json.dumps({**saved, "summary": summary}, ensure_ascii=False, indent=2)
+        )
         return 0
     if "haiku" not in settings.agent_model and settings.agent_model != args.allow_model:
         print(
