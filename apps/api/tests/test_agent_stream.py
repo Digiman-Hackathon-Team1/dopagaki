@@ -1,15 +1,23 @@
 """`POST /api/agent/chat/stream` SSE 응답. 가짜 LLM을 쓰므로 API 키가 필요 없다."""
 
 import json
+import threading
 from collections.abc import Iterator
 from typing import get_args
 from uuid import uuid4
 
 import pytest
-from agent_fakes import FailingChatModel, fake_model, reply_message, tool_call
+from agent_fakes import (
+    FailingChatModel,
+    FakeChatModel,
+    fake_model,
+    reply_message,
+    tool_call,
+)
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import ConfigDict
 
 from api.agent import service as agent_service
 from api.agent.config import AgentSettings, get_settings
@@ -296,3 +304,44 @@ def test_stream_is_documented_as_event_stream() -> None:
 
     assert operation["operationId"] == "streamAgentChat"
     assert "text/event-stream" in operation["responses"]["200"]["content"]
+
+
+def test_stream_sends_delta_while_llm_is_still_writing(client: TestClient) -> None:
+    """앞 문장 delta는 LLM이 뒷부분을 쓰는 동안 나간다(그래프를 비동기로 돌려도 조각을 모아 두지 않는다)."""
+    sent_first = threading.Event()
+
+    class PausingModel(FakeChatModel):
+        model_config = ConfigDict(arbitrary_types_allowed=True)
+        gate: threading.Event
+
+        def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+            for i, chunk in enumerate(
+                super()._stream(messages, stop=stop, run_manager=run_manager, **kwargs)
+            ):
+                if i and "끝" in chunk.text:
+                    # 첫 문장을 받은 화면이 gate를 열 때까지 뒷부분을 쓰지 않는다.
+                    assert self.gate.wait(5), (
+                        "첫 delta가 LLM이 끝나기 전에 나가지 않았다"
+                    )
+                yield chunk
+
+    model = PausingModel(
+        messages=iter([reply_message("첫 문장이에요. 끝")]), gate=sent_first
+    )
+    use_graph(build_graph(model, checkpointer=InMemorySaver()))
+
+    events = []
+    with client.stream(
+        "POST",
+        "/api/agent/chat/stream",
+        json={"userId": USER_ID, "message": "안녕", "lang": "ko"},
+    ) as response:
+        for line in response.iter_lines():
+            if not line.startswith("data:"):
+                continue
+            events.append(json.loads(line.removeprefix("data:")))
+            if events[-1]["type"] == "delta":
+                sent_first.set()
+
+    assert next(e["text"] for e in events if e["type"] == "delta") == "첫 문장이에요."
+    assert events[-1]["response"]["answer"] == "첫 문장이에요. 끝"

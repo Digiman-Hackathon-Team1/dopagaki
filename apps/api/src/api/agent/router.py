@@ -4,7 +4,7 @@
 `api.agent.service`에 있다.
 """
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from typing import Annotated
 from uuid import UUID
 
@@ -32,11 +32,11 @@ router = APIRouter(prefix="/api/agent", tags=["agent"])
 
 
 @router.post("/chat", operation_id="postAgentChat")
-def post_agent_chat(
+async def post_agent_chat(
     body: ChatRequest,
     service: Annotated[ChatService, Depends(get_chat_service, scope="request")],
 ) -> ChatResponse:
-    return service.chat(body)
+    return await service.chat(body)
 
 
 @router.post(
@@ -44,12 +44,13 @@ def post_agent_chat(
     operation_id="streamAgentChat",
     response_class=EventSourceResponse,
 )
-def stream_agent_chat(
+async def stream_agent_chat(
     body: ChatRequest,
     service: Annotated[ChatService, Depends(get_chat_service, scope="request")],
-) -> Iterator[ChatStreamEvent]:
+) -> AsyncIterator[ChatStreamEvent]:
     """`/chat`과 같은 처리를 SSE로 보낸다. start → progress(도구 단계)·delta(답변 글) 0개 이상 → done(응답 전체)."""
-    yield from service.stream(body)
+    async for event in service.stream(body):
+        yield event
 
 
 UserIdPath = Annotated[

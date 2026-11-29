@@ -1552,29 +1552,31 @@ export function ClinicPageView({
                     <p>{place.addressKo}</p>
                   </div>
                 </div>
-                {!inKoreaLoc && !hasForeignLoc && (
-                  <button
-                    type="button"
-                    className="cp-loc-btn"
-                    id="clinic-locate-btn"
-                    disabled={locatingUser}
-                    onClick={() => {
-                      triggerHaptic(6);
-                      onRequestLocation();
-                    }}
-                  >
-                    <LocateFixed size={14} strokeWidth={2.2} />
-                    <span>
-                      {locatingUser
+                <button
+                  type="button"
+                  className="cp-loc-btn"
+                  id="clinic-locate-btn"
+                  disabled={locatingUser}
+                  onClick={() => {
+                    triggerHaptic(6);
+                    onRequestLocation();
+                  }}
+                >
+                  <LocateFixed size={14} strokeWidth={2.2} />
+                  <span>
+                    {locatingUser
+                      ? isJa
+                        ? '現在地を確認中…'
+                        : '내 위치 확인 중…'
+                      : !inKoreaLoc && !hasForeignLoc
                         ? isJa
-                          ? '現在地を確認中…'
-                          : '내 위치 확인 중…'
-                        : isJa
                           ? '現在地からの距離を見る'
-                          : '내 위치에서 거리 보기'}
-                    </span>
-                  </button>
-                )}
+                          : '내 위치에서 거리 보기'
+                        : isJa
+                          ? '現在地を更新'
+                          : '내 위치 새로고침'}
+                  </span>
+                </button>
               </div>
 
               <a

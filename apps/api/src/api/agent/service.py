@@ -16,14 +16,15 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Generator, Iterator
-from contextlib import closing
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from functools import lru_cache
 from typing import Annotated
 from uuid import UUID, uuid4
 
+import anyio
 from fastapi import Depends
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import AIMessageChunk, BaseMessage, HumanMessage
@@ -64,6 +65,9 @@ from api.agent.schemas import (
 from api.agent.threads import ThreadStore, get_thread_store, thread_key
 from api.agent.timing import TIMING_LOG, TurnTimer
 from api.agent.tools import TOOLS
+from api.agent.tools.search_clinics import get_fx_provider
+from api.domain.catalog import get_catalog
+from api.domain.jp_names import get_jp_names
 from api.domain.locations import get_locations
 from api.domain.profile import ProfileStore
 
@@ -309,6 +313,34 @@ def get_agent(
     )
 
 
+def warm_up(settings: AgentSettings | None = None) -> None:
+    """서버를 시작할 때 첫 상담이 기다릴 준비를 미리 한다(main.py lifespan).
+
+    병원·가격·역·일본 시술명 데이터, 환율(web 파일을 기다려 한 번 읽는다), 그래프와 LLM 클라이언트를 만든다.
+    하나가 실패해도 서버는 뜨고, 그 준비는 원래대로 첫 요청 때 한다.
+    """
+    settings = settings or get_settings()
+    steps: list[tuple[str, Callable[[], object]]] = [
+        ("catalog", get_catalog),
+        ("locations", get_locations),
+        ("jp_names", get_jp_names),
+        ("fx", lambda: get_fx_provider().refresh()),
+        ("agent", lambda: get_agent(settings)),
+    ]
+    if settings.agent_demo_cache:
+        steps.append(("demo", load_demo))
+    for name, step in steps:
+        started = time.monotonic()
+        try:
+            step()
+        except Exception:
+            logger.exception("서버 시작 준비 실패: %s", name)
+            continue
+        logger.info(
+            "서버 시작 준비 %s: %.0fms", name, (time.monotonic() - started) * 1000
+        )
+
+
 def fallback_response(
     thread_id: UUID, lang: Lang, reason: FallbackReason
 ) -> ChatResponse:
@@ -341,6 +373,8 @@ class _Turn:
     conversations: Conversations | None
     # 이번 턴의 LLM 호출·도구 실행 시각. config의 callbacks에도 들어 있다(설계 문서 6장 관측).
     timer: TurnTimer
+    # early로 끝낼 때 이 대화가 대화 기억에 있는지. 턴 시작 때 읽은 상태로 정한다. 모르면 None이고 _end가 읽는다.
+    stored: bool | None = None
 
 
 class ChatService:
@@ -356,84 +390,99 @@ class ChatService:
         self._settings = settings
         # 화면이 지난 턴을 다시 그리도록 턴마다 응답을 보관한다(설계 문서 10장, #94).
         self._threads = threads if threads is not None else get_thread_store()
-        self._streams: list[Generator[ChatStreamEvent, None, None]] = []
+        self._streams: list[AsyncGenerator[ChatStreamEvent, None]] = []
 
-    def close(self) -> None:
+    async def aclose(self) -> None:
         """요청이 끝날 때(연결이 끊긴 경우 포함) 이 요청이 연 스트림을 닫아 대화 잠금을 푼다.
 
-        FastAPI는 연결이 끊겨도 스트림 generator를 닫지 않아, 닫지 않으면 가비지 컬렉터가 돌 때까지 잠금이
-        남는다. generator가 그래프를 실행하는 중이면 그 단계가 끝나 멈출 때까지 기다렸다가 닫는다.
+        연결이 끊기면 FastAPI가 스트림을 취소해 보통은 이미 닫혀 있다. 끝까지 읽지 않은 채 남은 스트림도
+        가비지 컬렉터를 기다리지 않고 여기서 닫는다.
         """
         for gen in self._streams:
-            while gen.gi_running:
-                time.sleep(0.05)
-            gen.close()
+            await gen.aclose()
         self._streams.clear()
 
-    def chat(self, body: ChatRequest) -> ChatResponse:
-        turn = self._begin(*self._open(body), body)
+    async def chat(self, body: ChatRequest) -> ChatResponse:
+        turn = await self._begin(*self._open(body), body)
         response: ChatResponse | None = None
+        ran = False
         try:
             if turn.early is not None:
                 response = turn.early
                 return response
             try:
-                state = self._agent.invoke(self._input(body, turn.lang), turn.config)
+                state = await self._agent.ainvoke(
+                    self._input(body, turn.lang), turn.config
+                )
             except Exception:
                 logger.exception("에이전트 실행 실패")
                 response = fallback_response(turn.thread_id, turn.lang, "error")
                 return response
             response = self._respond(state, turn.thread_id, turn.lang)
+            ran = True
             return response
         finally:
             try:
-                self._end(turn, body, response)
+                # 그래프가 끝까지 돌았으면 대화 기억에 남아 있으므로 다시 읽지 않는다.
+                self._end(turn, body, response, stored=True if ran else None)
             finally:
                 _log_timing(turn.timer, "chat", response)
 
-    def stream(self, body: ChatRequest) -> Iterator[ChatStreamEvent]:
+    def stream(self, body: ChatRequest) -> AsyncIterator[ChatStreamEvent]:
         gen = self._stream(body)
         self._streams.append(gen)
         return gen
 
-    def _stream(self, body: ChatRequest) -> Generator[ChatStreamEvent, None, None]:
+    async def _stream(self, body: ChatRequest) -> AsyncGenerator[ChatStreamEvent, None]:
         """chat과 같은 순서로 처리하되, 답변 글을 만들어지는 대로 보낸다.
 
         start → progress·delta(0개 이상) → done 순서다. progress는 도구를 부르기 시작할 때 그 단계를
         알린다. done의 응답은 chat과 같고, 화면은 이어 붙인 답변을 done의 answer로 바꾼다. 답변은
         finalize가 금액을 거르기 전의 글이므로, 문장·줄이 끝날 때마다 같은 규칙(`drop_unknown_amounts`)으로 걸러 지금까지 보낸 글 뒤에 이어지는 부분만 보낸다.
 
-        start는 대화 잠금을 기다리기 전에 보낸다. 잠금은 done을 보낸 뒤 풀고, 연결이 끊기면 요청이 끝날 때
-        `close`가 스트림을 닫아 푼다.
+        start는 대화 잠금을 기다리기 전에 보낸다. 잠금은 done을 보낸 뒤 풀고, 연결이 끊기면 FastAPI가 스트림을
+        취소해(그래프 실행도 함께 취소된다) 푼다. 끝까지 읽지 않은 스트림은 요청이 끝날 때 `aclose`가 닫는다.
         """
         thread_id, key, config, timer = self._open(body)
         yield ChatStreamStart(type="start", thread_id=thread_id)
-        turn = self._begin(thread_id, key, config, timer, body)
+        turn = await self._begin(thread_id, key, config, timer, body)
         sent: ChatResponse | None = None
+        ran: list[bool] = []
         try:
-            # 연결이 끊겨 이 generator가 닫히면 안쪽 스트림(그래프 실행)도 바로 닫는다(yield from과 같게).
-            with closing(self._stream_turn(turn, body)) as events:
-                for event in events:
+            # 이 generator가 닫히거나 취소되면 안쪽 스트림(그래프 실행)도 바로 닫는다.
+            async with aclosing(self._stream_turn(turn, body, ran)) as events:
+                async for event in events:
                     if isinstance(event, ChatStreamDone):
                         sent = event.response
                         turn.timer.mark_done()
                     yield event
         finally:
             try:
-                self._end(turn, body, sent)
+                self._end(turn, body, sent, stored=True if ran else None)
             finally:
                 _log_timing(turn.timer, "stream", sent)
 
-    def _stream_turn(self, turn: _Turn, body: ChatRequest) -> Iterator[ChatStreamEvent]:
+    async def _stream_turn(
+        self, turn: _Turn, body: ChatRequest, ran: list[bool]
+    ) -> AsyncGenerator[ChatStreamEvent, None]:
+        """그래프가 끝까지 돌면 ran에 True를 넣는다(_end가 대화 기억을 다시 읽지 않게)."""
         if turn.early is not None:
             yield ChatStreamDone(type="done", response=turn.early)
             return
-        answers = _AnswerStream(lambda: self._known_amounts(turn.config))
+        # 단계가 끝날 때마다 받는 그래프 상태(values). 대화 기억을 다시 읽지 않고 금액 대조와 응답 조립에 쓴다.
+        latest: dict = {}
+        answers = _AnswerStream(lambda: known_amounts(latest.get("messages", [])))
         progress = _ProgressStream()
         try:
-            for chunk, meta in self._agent.stream(
-                self._input(body, turn.lang), turn.config, stream_mode="messages"
+            async for mode, data in self._agent.astream(
+                self._input(body, turn.lang),
+                turn.config,
+                stream_mode=["messages", "values"],
             ):
+                if mode == "values":
+                    latest = data
+                    continue
+                chunk, meta = data
                 if meta.get("langgraph_node") != "agent" or not isinstance(
                     chunk, AIMessageChunk
                 ):
@@ -443,7 +492,8 @@ class ChatService:
                 if text := answers.feed(chunk):
                     turn.timer.mark_first_delta()
                     yield ChatStreamDelta(type="delta", text=text)
-            state = self._agent.get_state(turn.config).values
+            state = latest or self._agent.get_state(turn.config).values
+            ran.append(True)
         except Exception:
             logger.exception("에이전트 실행 실패")
             yield ChatStreamDone(
@@ -470,7 +520,7 @@ class ChatService:
         }
         return thread_id, key, config, timer
 
-    def _begin(
+    async def _begin(
         self,
         thread_id: UUID,
         key: str,
@@ -481,11 +531,18 @@ class ChatService:
         """대화 잠금을 잡고, 그래프 없이 끝낼 턴(대기 초과·턴 상한·데모·키 없음·하루 한도)을 가린다.
 
         턴 상한과 대기 초과는 LLM을 부르지 않으므로 하루 한도에 세지 않는다.
+
+        잠금은 스레드에서 기다려 이벤트 루프를 막지 않는다. 기다리는 동안 요청이 취소돼도 스레드가 끝날 때까지
+        취소를 미루므로(anyio 기본값) 잡은 잠금을 놓치지 않는다. 잠금을 잡은 뒤에는 await 없이 _Turn을 돌려주고,
+        부른 쪽은 바로 try/finally에서 _end로 푼다.
         """
         registry = conversations
         # 잠금 전에는 대화 기록을 읽지 않으므로 이번 메시지 글자만 본다(못 정하면 화면 언어).
         lang = detect_lang(body.message) or body.lang
-        if not registry.acquire(key, self._settings.agent_thread_wait_seconds):
+        acquired = await anyio.to_thread.run_sync(
+            registry.acquire, key, self._settings.agent_thread_wait_seconds
+        )
+        if not acquired:
             logger.warning("같은 대화의 앞 요청이 끝나지 않아 기다리지 않고 답한다")
             return _Turn(
                 thread_id=thread_id,
@@ -496,13 +553,24 @@ class ChatService:
                 conversations=None,
                 timer=timer,
             )
+        stored: bool | None = None
         try:
-            lang = self._turn_lang(config, body)
-            early = self._early_reply(thread_id, key, config, body, lang)
+            # 대화 기억은 턴 시작 때 한 번만 읽는다. 대화가 길수록 읽을 때마다 기록 전체를 되살리는 비용이 든다.
+            state = (
+                self._agent.get_state(config).values if self._agent is not None else {}
+            )
+            lang = self._turn_lang(state, body)
+            early = self._early_reply(thread_id, key, config, body, lang, state)
+            # 데모 녹화 응답(fallback 없음)은 대화 기억에 녹화 턴을 넣는다.
+            stored = self._agent is not None and (
+                bool(state.get("messages"))
+                or (early is not None and early.fallback is None)
+            )
         except Exception:
             # 잠금을 잡은 뒤라 예외를 그대로 올리면 잠금이 풀리지 않는다. 시세표 안내로 끝내고 _end가 푼다.
             logger.exception("턴 시작 처리 실패")
             early = fallback_response(thread_id, lang, "error")
+            stored = None
         return _Turn(
             thread_id=thread_id,
             key=key,
@@ -511,15 +579,13 @@ class ChatService:
             early=early,
             conversations=registry,
             timer=timer,
+            stored=stored if early is not None else None,
         )
 
-    def _turn_lang(self, config: dict, body: ChatRequest) -> Lang:
-        """1차 판별(설계 문서 2장). 직전 턴 응답 언어는 대화 기억에 남은 값이다."""
-        previous = (
-            self._agent.get_state(config).values.get("answered_lang")
-            if self._agent is not None
-            else None
-        )
+    @staticmethod
+    def _turn_lang(state: dict, body: ChatRequest) -> Lang:
+        """1차 판별(설계 문서 2장). 직전 턴 응답 언어는 대화 기억(state)에 남은 값이다."""
+        previous = state.get("answered_lang")
         if detect_lang(body.message):
             source = "message"
         elif previous:
@@ -532,17 +598,25 @@ class ChatService:
         return lang
 
     def _early_reply(
-        self, thread_id: UUID, key: str, config: dict, body: ChatRequest, lang: Lang
+        self,
+        thread_id: UUID,
+        key: str,
+        config: dict,
+        body: ChatRequest,
+        lang: Lang,
+        state: dict,
     ) -> ChatResponse | None:
-        """그래프 없이 끝낼 턴이면 그 응답(턴 상한·데모·키 없음·하루 한도), 아니면 None."""
+        """그래프 없이 끝낼 턴이면 그 응답(턴 상한·데모·키 없음·하루 한도), 아니면 None.
+
+        state는 턴 시작 때 읽은 대화 기억이다.
+        """
         if self._agent is not None and (
-            count_turns(self._agent.get_state(config).values.get("messages", []))
-            >= self._settings.agent_max_turns
+            count_turns(state.get("messages", [])) >= self._settings.agent_max_turns
         ):
             logger.warning("한 대화의 최대 턴 수를 넘어 새 대화를 안내한다")
             return fallback_response(thread_id, lang, "turn_limit")
         if self._settings.agent_demo_cache and (
-            demo := self._demo_reply(config, key, body, thread_id, lang)
+            demo := self._demo_reply(config, key, body, thread_id, lang, state)
         ):
             return demo
         if self._agent is None:
@@ -558,7 +632,11 @@ class ChatService:
         return None
 
     def _end(
-        self, turn: _Turn, body: ChatRequest, response: ChatResponse | None
+        self,
+        turn: _Turn,
+        body: ChatRequest,
+        response: ChatResponse | None,
+        stored: bool | None = None,
     ) -> None:
         """잠금을 풀고, 대화 기억에 남은 대화면 이번 턴을 보관소에도 넣는다(#94).
 
@@ -569,11 +647,17 @@ class ChatService:
         if turn.conversations is None:
             return
         saver = self._agent.checkpointer if self._agent is not None else None
-        try:
-            stored = saver is not None and saver.get_tuple(turn.config) is not None
-        except Exception:
-            logger.exception("대화 기억을 읽지 못했다")
+        if stored is None:
+            stored = turn.stored
+        if saver is None:
             stored = False
+        elif stored is None:
+            # 그래프가 도중에 실패한 턴처럼 남았는지 모를 때만 읽는다.
+            try:
+                stored = saver.get_tuple(turn.config) is not None
+            except Exception:
+                logger.exception("대화 기억을 읽지 못했다")
+                stored = False
         if stored and response is not None:
             try:
                 self._threads.append(
@@ -605,10 +689,6 @@ class ChatService:
     def _input(body: ChatRequest, lang: Lang) -> dict:
         return {"messages": [HumanMessage(body.message)], "lang": lang}
 
-    def _known_amounts(self, config: dict) -> set:
-        """지금까지 대화 기억에 남은 도구 결과·사용자 메시지의 금액(finalize와 같은 기준)."""
-        return known_amounts(self._agent.get_state(config).values.get("messages", []))
-
     @staticmethod
     def _respond(state: dict, thread_id: UUID, lang: Lang) -> ChatResponse:
         """lang은 1차 판별 언어다. 답을 냈으면 finalize가 상태에 남긴 실제 답의 언어를 쓴다."""
@@ -631,7 +711,13 @@ class ChatService:
         )
 
     def _demo_reply(
-        self, config: dict, key: str, body: ChatRequest, thread_id: UUID, lang: Lang
+        self,
+        config: dict,
+        key: str,
+        body: ChatRequest,
+        thread_id: UUID,
+        lang: Lang,
+        state: dict,
     ) -> ChatResponse | None:
         """대본과 같은 메시지면 녹화 응답(설계 문서 13장 데모 고정, ADR 0015). 아니면 None.
 
@@ -641,9 +727,7 @@ class ChatService:
         """
         agent = self._agent
         try:
-            is_new = body.thread_id is None or (
-                agent is None or not agent.get_state(config).values.get("messages")
-            )
+            is_new = body.thread_id is None or not state.get("messages")
             # 녹화본은 1차 판별 언어로 찾는다. 메시지 글자로 언어가 정해지면 화면 언어가 달라도 같은 녹화본이다
             # ("Rejuran?"처럼 정해지지 않는 첫 메시지는 화면 언어로 찾는다).
             hit = demo_sessions.take(load_demo(), key, is_new, body.message, lang)
@@ -701,36 +785,62 @@ class _AnswerStream:
     응답 칸은 구조화 출력(JSON)이라 조각을 모아 부분 JSON으로 읽는다(langchain-core
     `parse_partial_json`). 도구를 부르는 단계의 메시지에는 answer가 없어 아무것도 내지 않는다.
     빈 응답 재요청처럼 같은 턴에 메시지가 새로 시작되면 처음부터 다시 모은다.
+
+    조각마다 모은 글 전체를 다시 읽으면 답이 길수록 느려진다(조각 수 × 글 길이). 그래서 보낼 글이 바뀔 수 있는
+    조각에서만 다시 읽는다.
+    - 문장·줄 끝(`_SEGMENT_END`)이나 칸 경계(따옴표, 괄호, 쉼표)가 될 글자가 든 조각, 바로 앞 조각이 그런 글자로 끝난 조각
+      (". " 의 공백, JSON 줄바꿈 `\\n`의 n처럼 끝이 다음 조각에서 정해지는 경우), 아직 끝나지 않은 `\\u` 이스케이프.
+    - 금액 대조는 보낼 수 있는 끝이 늘었을 때만 한다.
+    - answer가 끝나 다 보냈으면 그 메시지의 나머지 칸은 읽지 않는다.
     """
+
+    # 이 글자가 없으면 문장·줄 끝도, answer 다음 칸의 시작(따옴표, 값의 괄호·쉼표)도 생기지 않는다.
+    _TRIGGERS = frozenset('\\"\n。！？!?.[]{}:,')
 
     def __init__(self, known: Callable[[], set]) -> None:
         self._known = known
         self._message_id: str | None = None
         self._raw = ""
         self._sent = ""
+        self._screened_to = 0
+        self._done = False
         self._amounts: set | None = None
 
     def feed(self, chunk: AIMessageChunk) -> str:
         if chunk.id != self._message_id:
             self._message_id, self._raw = chunk.id, ""
-        if chunk.tool_call_chunks or not chunk.text:
+            self._screened_to, self._done = 0, False
+        if chunk.tool_call_chunks or not chunk.text or self._done:
             return ""
+        before = self._raw
         self._raw += chunk.text
+        if not (
+            self._TRIGGERS.intersection(chunk.text)
+            or (before and before[-1] in self._TRIGGERS)
+            or "\\" in before[-6:]
+        ):
+            return ""
         parsed = parse_partial_json(self._raw)
         answer = parsed.get("answer") if isinstance(parsed, dict) else None
         if not isinstance(answer, str):
             return ""
-        if parsed.keys() & _AFTER_ANSWER:
+        finished = bool(parsed.keys() & _AFTER_ANSWER)
+        if finished:
             # 다음 칸이 시작됐으면 답변이 끝난 것이라 끝까지 보낸다.
-            ends = [len(answer)]
+            end = len(answer)
         else:
             ends = [m.end() for m in _SEGMENT_END.finditer(answer)]
-        if not ends:
+            if not ends:
+                return ""
+            end = ends[-1]
+        if end == self._screened_to and not finished:
             return ""
+        self._screened_to = end
+        self._done = finished
         if self._amounts is None:
             # 마지막 LLM 단계에서 처음 한 번 읽는다. 그때는 이번 턴 도구 결과가 모두 기록돼 있다.
             self._amounts = self._known()
-        screened, _ = drop_unknown_amounts(answer[: ends[-1]], self._amounts)
+        screened, _ = drop_unknown_amounts(answer[:end], self._amounts)
         if not screened.startswith(self._sent):
             # 앞서 보낸 글과 이어지지 않으면 더 보내지 않는다. done의 answer가 최종이다.
             return ""
@@ -770,10 +880,10 @@ class _ProgressStream:
         return stages
 
 
-def get_chat_service(
+async def get_chat_service(
     agent: Annotated[CompiledStateGraph | None, Depends(get_agent)],
     settings: Annotated[AgentSettings, Depends(get_settings)],
-) -> Iterator[ChatService]:
+) -> AsyncIterator[ChatService]:
     """요청마다 서비스를 만들고, 응답이 끝나면(연결이 끊긴 경우 포함) 서비스가 연 스트림을 닫는다.
 
     router는 `scope="request"`로 받아 응답을 다 보낸 뒤에 닫히게 한다.
@@ -782,7 +892,7 @@ def get_chat_service(
     try:
         yield service
     finally:
-        service.close()
+        await service.aclose()
 
 
 class ProfileService:

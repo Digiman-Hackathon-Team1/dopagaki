@@ -256,8 +256,11 @@ offset 대신 limit을 늘려 한 번만 부른다.
 
 @lru_cache
 def get_fx_provider() -> FxProvider:
-    """배포된 web의 환율 파일을 읽는 조회기(ADR 0010). 설정이 없으면 스냅샷 환율만 쓴다."""
-    return FxProvider(get_settings().web_fx_url, get_catalog().fx)
+    """배포된 web의 환율 파일을 읽는 조회기(ADR 0010). 설정이 없으면 스냅샷 환율만 쓴다.
+
+    다시 읽을 때가 되면 별도 스레드에서 읽어, 도구 실행이 web 응답을 기다리지 않게 한다.
+    """
+    return FxProvider(get_settings().web_fx_url, get_catalog().fx, background=True)
 
 
 def _jp_clinic_savings(benchmark: JpBenchmark, row: PriceRow) -> JpClinicSavings:

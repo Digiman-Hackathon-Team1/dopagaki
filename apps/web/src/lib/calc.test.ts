@@ -12,6 +12,7 @@ import {
   formatRate,
   formatSeoulDiffBadge,
   formatSeoulDiffBanner,
+  hasMeaningfulLocationChange,
   haversineMeters,
   isPointInSouthKorea,
   jpyToKrw,
@@ -226,4 +227,17 @@ test('Seoul average price comparison calculates exact averages and cheaper/same/
   assert.equal(banner.tone, 'cheaper');
   assert.ok(banner.text.includes('서울 160곳 평균'));
   assert.ok(banner.text.includes('16%↓'));
+});
+
+test('hasMeaningfulLocationChange updates on first fix, >=30m moves, and overseas-to-Korea transitions while ignoring micro jitter', () => {
+  const gangnam = { lat: 37.4979, lng: 127.0276 };
+  const gangnamJitter = { lat: 37.49795, lng: 127.02765 }; // ~7m jitter
+  const hongdae = { lat: 37.5569, lng: 126.9237 }; // ~11km away
+  const tokyo = { lat: 35.6762, lng: 139.6503 };
+
+  assert.equal(hasMeaningfulLocationChange(null, gangnam), true);
+  assert.equal(hasMeaningfulLocationChange(gangnam, gangnamJitter), false);
+  assert.equal(hasMeaningfulLocationChange(gangnam, hongdae), true);
+  assert.equal(hasMeaningfulLocationChange(tokyo, gangnam), true);
+  assert.equal(hasMeaningfulLocationChange(gangnam, tokyo), true);
 });
