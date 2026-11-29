@@ -22,6 +22,7 @@ from api.booking.schemas import (
     BookingStatus,
     CreateBookingRequest,
     DayRevenue,
+    GuestBookingStatus,
     PlaceRevenue,
     PlatformSettings,
     RevenueSummary,
@@ -126,6 +127,23 @@ class BookingService:
         if not given or not hmac.compare_digest(given, expected):
             raise ForbiddenError
 
+    def guest_token(self, booking_id: int) -> str | None:
+        """예약마다 다른 손님용 조회 토큰. id가 순번이라 id만으로는 남의 예약을 볼 수 없게 한다."""
+        if not self.secret:
+            return None
+        return hmac.new(
+            self.secret.encode(), f"guest-booking:{booking_id}".encode(), hashlib.sha256
+        ).hexdigest()[:24]
+
+    def guest_status(self, booking_id: int, token: str | None) -> GuestBookingStatus:
+        # 토큰을 먼저 확인해, 토큰이 틀리면 예약이 있는지도 알려 주지 않는다.
+        self._check(token, self.guest_token(booking_id) or "")
+        with self.sessions() as session:
+            row = session.get(BookingRow, booking_id)
+            if row is None:
+                raise UnknownBookingError
+            return GuestBookingStatus(id=row.id, status=row.status)
+
     def authorize_admin(self, key: str | None) -> None:
         self._check(key, self.secret)
 
@@ -166,7 +184,12 @@ class BookingService:
             session.flush()
             booking = self._to_model(row)
         self.broker.publish(booking)
-        return BookingReceipt(id=booking.id, status="requested", total_krw=total)
+        return BookingReceipt(
+            id=booking.id,
+            status="requested",
+            total_krw=total,
+            guest_token=self.guest_token(booking.id),
+        )
 
     def settings(self) -> PlatformSettings:
         with self.sessions() as session:

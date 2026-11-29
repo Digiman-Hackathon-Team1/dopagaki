@@ -4,6 +4,7 @@ import { api, type Schemas } from '@repo/api-client';
 import { CalendarCheck } from 'lucide-react';
 import type { Lang } from '@/types.ts';
 import { triggerHaptic } from '@/lib/fluid.ts';
+import { addMyBooking } from '@/lib/my-bookings.ts';
 import type { BookingTimeSlot } from '@/components/DateTimePickerPopover.tsx';
 
 interface BookingRequestFormProps {
@@ -67,6 +68,19 @@ export function BookingRequestForm({
       return;
     }
     setReceipt(data);
+    addMyBooking({
+      id: data.id,
+      placeId,
+      menuIds,
+      guestName,
+      visitDate: format(selectedDate, 'yyyy-MM-dd'),
+      timeSlot,
+      people,
+      totalKrw: data.totalKrw,
+      status: data.status,
+      createdAt: Date.now(),
+      guestToken: data.guestToken ?? undefined
+    });
     onResult?.(true);
   };
 
@@ -80,8 +94,8 @@ export function BookingRequestForm({
           </strong>
           <p>
             {isJa
-              ? 'クリニックが確認後、ご入力の連絡先にご連絡します。'
-              : '병원이 확인한 뒤 남긴 연락처로 연락드려요.'}
+              ? 'クリニックが確認後、ご入力の連絡先にご連絡します。「保存」タブの予約リクエストで見返せます。'
+              : '병원이 확인한 뒤 남긴 연락처로 연락드려요. 저장 탭의 내 예약 요청에서 다시 볼 수 있어요.'}
           </p>
         </div>
       </div>
