@@ -10,6 +10,7 @@ import {
   formatBookingDate,
   type BookingTimeSlot,
 } from './AgentBookingControls';
+import { BookingRequestForm } from '@/components/BookingRequestForm.tsx';
 import './dopa-agent-ui.css';
 
 type Lang = Schemas['ChatRequest']['lang'];
@@ -378,6 +379,18 @@ export function BookingCard({
               </select>
             </label>
           </div>
+
+          {card.menuIds.length > 0 && (
+            <BookingRequestForm
+              lang={lang}
+              placeId={card.placeId}
+              menuIds={card.menuIds}
+              guestName={guestName}
+              selectedDate={selectedDate}
+              timeSlot={timeSlot}
+              people={people}
+            />
+          )}
 
           <AgentBilingualMessageBox
             ko={filledInquiry.ko}

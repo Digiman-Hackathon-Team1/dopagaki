@@ -1,10 +1,7 @@
 import { useMemo, useState } from 'react';
-import { format } from 'date-fns';
-import { api, type Schemas } from '@repo/api-client';
 import * as Tabs from '@radix-ui/react-tabs';
 import { motion } from 'motion/react';
 import {
-  CalendarCheck,
   Check,
   ExternalLink,
   MessageCircle,
@@ -31,6 +28,7 @@ import {
   formatBookingDate,
   type BookingTimeSlot
 } from '@/components/DateTimePickerPopover.tsx';
+import { BookingRequestForm } from '@/components/BookingRequestForm.tsx';
 import { VaulSheet } from '@/components/ui/vaul-sheet.tsx';
 
 interface ClinicBookingSheetProps {
@@ -81,9 +79,6 @@ export function ClinicBookingSheet({
   const [selectedDate, setSelectedDate] = useState<Date | undefined>(undefined);
   const [timeSlot, setTimeSlot] = useState<BookingTimeSlot>('any');
   const [people, setPeople] = useState(1);
-  const [contact, setContact] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [receipt, setReceipt] = useState<Schemas['BookingReceipt'] | null>(null);
 
   const channels = getClinicChannels(place.id, lang);
   const inquiry = useMemo(() => {
@@ -112,38 +107,6 @@ export function ClinicBookingSheet({
     bundle.items
       .map((it) => (isJa ? it.menu.shortJa : it.menu.shortKo))
       .join(' + ') + (bundle.visits > 1 ? ` ×${bundle.visits}` : '');
-
-  const canSubmit =
-    !submitting &&
-    bundle.items.length > 0 &&
-    guestName.trim() !== '' && contact.trim() !== '' && selectedDate !== undefined;
-
-  const submitBooking = async () => {
-    if (!selectedDate) return;
-    triggerHaptic(10);
-    setSubmitting(true);
-    const { data } = await api.POST('/api/bookings', {
-      body: {
-        placeId: place.id,
-        menuIds: bundle.items.map((it) => it.menu.id),
-        guestName,
-        contact,
-        visitDate: format(selectedDate, 'yyyy-MM-dd'),
-        timeSlot,
-        people
-      }
-    }).catch(() => ({ data: undefined }));
-    setSubmitting(false);
-    if (!data) {
-      onShowToast(
-        isJa ? '予約リクエストを送れませんでした。もう一度お試しください' : '예약 요청을 보내지 못했어요. 다시 시도해 주세요',
-        false
-      );
-      return;
-    }
-    setReceipt(data);
-    onShowToast(isJa ? '予約リクエストを送りました' : '예약 요청을 보냈어요', true);
-  };
 
   const toggleGuard = (id: OrderGuardOption['id']) => {
     triggerHaptic(6);
@@ -321,59 +284,25 @@ export function ClinicBookingSheet({
                 </label>
               </div>
 
-              {receipt ? (
-                <div className="dopa-book-done" role="status">
-                  <CalendarCheck size={16} strokeWidth={2.2} />
-                  <div>
-                    <strong>
-                      {isJa
-                        ? `予約リクエスト #${receipt.id} を送りました`
-                        : `예약 요청 #${receipt.id}을 보냈어요`}
-                    </strong>
-                    <p>
-                      {isJa
-                        ? 'クリニックが確認後、ご入力の連絡先にご連絡します。'
-                        : '병원이 확인한 뒤 남긴 연락처로 연락드려요.'}
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <div className="dopa-book-request">
-                  <label className="dopa-qf-cell dopa-book-contact">
-                    <span>{isJa ? '連絡先（LINE ID・メール）' : '연락처 (LINE ID · 이메일 · 전화)'}</span>
-                    <input
-                      type="text"
-                      value={contact}
-                      maxLength={80}
-                      autoComplete="email"
-                      placeholder={isJa ? 'LINE ID またはメール' : 'LINE ID 또는 이메일'}
-                      onChange={(e) => setContact(e.target.value)}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    className="dopa-book-submit"
-                    disabled={!canSubmit}
-                    onClick={() => void submitBooking()}
-                  >
-                    <CalendarCheck size={15} strokeWidth={2.2} />
-                    <span>
-                      {submitting
-                        ? isJa
-                          ? '送信中…'
-                          : '보내는 중…'
-                        : isJa
-                          ? 'ドパガキで予約リクエスト'
-                          : '도파가키로 예약 요청하기'}
-                    </span>
-                  </button>
-                  <p className="dopa-bmsg-hint">
-                    {isJa
-                      ? 'お名前・希望日・連絡先を入れると送れます。費用はかかりません。'
-                      : '이름 · 희망일 · 연락처를 넣으면 보낼 수 있어요. 손님이 내는 수수료는 없어요.'}
-                  </p>
-                </div>
-              )}
+              <BookingRequestForm
+                lang={lang}
+                placeId={place.id}
+                menuIds={bundle.items.map((it) => it.menu.id)}
+                guestName={guestName}
+                selectedDate={selectedDate}
+                timeSlot={timeSlot}
+                people={people}
+                onResult={(ok) =>
+                  ok
+                    ? onShowToast(isJa ? '予約リクエストを送りました' : '예약 요청을 보냈어요', true)
+                    : onShowToast(
+                        isJa
+                          ? '予約リクエストを送れませんでした。もう一度お試しください'
+                          : '예약 요청을 보내지 못했어요. 다시 시도해 주세요',
+                        false
+                      )
+                }
+              />
 
               <BilingualMessageBox
                 ko={inquiry.ko}
