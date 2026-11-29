@@ -6,14 +6,13 @@ from collections.abc import Iterator
 from uuid import uuid4
 
 import pytest
-from agent_fakes import fake_model, reply_message, tool_call
+from agent_fakes import FailingChatModel, fake_model, reply_message, tool_call
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, LLMResult
 from langgraph.checkpoint.memory import InMemorySaver
 
 from api.agent import service as agent_service
-from api.agent import timing as timing_module
 from api.agent.graph import build_graph
 from api.agent.service import DailyUsage, get_agent
 from api.agent.timing import TIMING_LOG, TurnTimer
@@ -128,15 +127,14 @@ def _token(timer: TurnTimer, run_id, content, **chunk_kwargs) -> None:
     )
 
 
-def test_thinking_chunks_are_not_counted_as_text(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_thinking_chunks_are_not_counted_as_text() -> None:
     # 부를 때마다 1초씩 가는 시계. 조각마다 시각이 달라 순서를 엄격하게 본다.
     ticks = iter(range(100))
-    monkeypatch.setattr(timing_module.time, "perf_counter", lambda: next(ticks))
-    timer = TurnTimer()
+    timer = TurnTimer(clock=lambda: next(ticks))
     run_id = uuid4()
     timer.on_chat_model_start({}, [[]], run_id=run_id)
+    # Anthropic은 내용 없이 사용량만 담은 시작 조각(message_start)을 먼저 보낸다. 첫 조각으로 세지 않는다.
+    _token(timer, run_id, "")
     _token(timer, run_id, [{"type": "thinking", "thinking": "음", "index": 0}])
     _token(
         timer, run_id, [{"type": "text", "text": '{"condition_summary": "', "index": 1}]
@@ -157,8 +155,9 @@ def test_thinking_chunks_are_not_counted_as_text(
     )
 
     [call] = timer.record(mode="stream", fallback=None)["llm"]
-    # thinking 조각이 첫 조각이고, 글 조각은 그 뒤, answer 시작은 answer 글이 처음 온 때다.
-    assert call["first"] < call["text"] < call["answer"] <= call["end"]
+    # 시계: 0 타이머 생성, 1 호출 시작, 2 빈 조각, 3 thinking, 4·5 answer 앞 글, 6 answer 글, 7 끝.
+    assert (call["start"], call["first"], call["text"], call["answer"]) == (1, 3, 4, 6)
+    assert call["end"] == 7
     assert call["output"] == 300
     assert call["reasoning"] == 120
 
@@ -199,3 +198,74 @@ def test_failed_llm_and_tool_are_recorded_with_error() -> None:
         "end": record["tools"][0]["end"],
         "error": "ValueError",
     }
+
+
+def test_answer_after_other_fields_stops_reading() -> None:
+    # 질문 묶음만 보내는 턴처럼 answer가 비면, answer 뒤 칸이 보일 때 읽기를 멈춘다.
+    timer = TurnTimer()
+    run_id = uuid4()
+    timer.on_chat_model_start({}, [[]], run_id=run_id)
+    _token(timer, run_id, '{"condition_summary": "", "answer": "", "card_reasons": [')
+    assert timer._raw[run_id] is None
+    _token(timer, run_id, "]}")
+    timer.on_llm_end(
+        LLMResult(generations=[[ChatGeneration(message=AIMessage(content=""))]]),
+        run_id=run_id,
+    )
+
+    [call] = timer.record(mode="stream", fallback=None)["llm"]
+    assert call["text"] is not None and call["answer"] is None
+
+
+def _stream_timing(client: TestClient, caplog: pytest.LogCaptureFixture, graph) -> dict:
+    app.dependency_overrides[get_agent] = lambda: graph
+    caplog.set_level(logging.INFO, logger="api.agent.service")
+    _post(client, "/api/agent/chat/stream")
+    [record] = _timing_records(caplog)
+    return record.turn_timing
+
+
+def test_parallel_tools_are_each_recorded(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    both = AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "search_clinics", "args": {"menu_id": "rejuran-2cc"}, "id": "a"},
+            {"name": "search_clinics", "args": {"menu_id": "juvelook-2cc"}, "id": "b"},
+        ],
+    )
+    graph = build_graph(
+        fake_model(both, reply_message("두 시술을 비교했어요.")),
+        tools=TOOLS,
+        checkpointer=InMemorySaver(),
+    )
+
+    timing = _stream_timing(client, caplog, graph)
+
+    assert timing["llm"][0]["tools"] == ["search_clinics", "search_clinics"]
+    assert [t["name"] for t in timing["tools"]] == ["search_clinics"] * 2
+    assert all("error" not in t for t in timing["tools"])
+    assert timing["done_s"] <= timing["total_s"]
+
+
+def test_empty_reply_retry_and_llm_failure_are_recorded(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    # 빈 응답이면 그래프가 한 번 다시 요청한다. 두 호출 모두 남는다.
+    graph = build_graph(
+        fake_model(AIMessage(content=""), reply_message("다시 답했어요.")),
+        tools=TOOLS,
+        checkpointer=InMemorySaver(),
+    )
+    timing = _stream_timing(client, caplog, graph)
+    assert len(timing["llm"]) == 2
+    assert timing["llm"][0]["tools"] == []
+    assert timing["fallback"] is None
+
+    caplog.clear()
+    failing = FailingChatModel(messages=iter([reply_message("안 나감")]), failures=5)
+    graph = build_graph(failing, tools=TOOLS, checkpointer=InMemorySaver())
+    timing = _stream_timing(client, caplog, graph)
+    assert timing["fallback"] == "error"
+    assert timing["llm"] and all(c["error"] == "RuntimeError" for c in timing["llm"])

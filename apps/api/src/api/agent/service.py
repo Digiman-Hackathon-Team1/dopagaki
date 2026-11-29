@@ -216,16 +216,15 @@ class Conversations:
             self._seen[key] = now
             self._seen.move_to_end(key)
             for old in self._expired(now, ttl, max_threads, keep=key):
-                logger.info(
-                    "보관 기한이 지났거나 대화 수 상한을 넘은 대화를 지운다: %s", old
-                )
+                # 대화 키(사용자 ID:대화 ID)는 로그에 남기지 않는다.
+                logger.info("보관 기한이 지났거나 대화 수 상한을 넘은 대화를 지운다")
                 if delete is None:
                     continue
                 try:
                     delete(old)
                 except Exception:
                     # 다른 대화를 지우다 난 오류로 지금 요청을 실패시키지 않는다.
-                    logger.exception("대화 기억에서 대화를 지우지 못했다: %s", old)
+                    logger.exception("대화 기억에서 대화를 지우지 못했다")
 
     def _expired(
         self, now: float, ttl: float, max_threads: int, keep: str
@@ -387,8 +386,10 @@ class ChatService:
             response = self._respond(state, turn.thread_id, turn.lang)
             return response
         finally:
-            self._end(turn, body, response)
-            _log_timing(turn.timer, "chat", response)
+            try:
+                self._end(turn, body, response)
+            finally:
+                _log_timing(turn.timer, "chat", response)
 
     def stream(self, body: ChatRequest) -> Iterator[ChatStreamEvent]:
         gen = self._stream(body)
@@ -415,10 +416,13 @@ class ChatService:
                 for event in events:
                     if isinstance(event, ChatStreamDone):
                         sent = event.response
+                        turn.timer.mark_done()
                     yield event
         finally:
-            self._end(turn, body, sent)
-            _log_timing(turn.timer, "stream", sent)
+            try:
+                self._end(turn, body, sent)
+            finally:
+                _log_timing(turn.timer, "stream", sent)
 
     def _stream_turn(self, turn: _Turn, body: ChatRequest) -> Iterator[ChatStreamEvent]:
         if turn.early is not None:
