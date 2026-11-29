@@ -60,3 +60,23 @@ def test_server_start_runs_warm_up(monkeypatch: pytest.MonkeyPatch) -> None:
     with TestClient(main_module.app) as client:
         assert calls == [True]
         assert client.get("/api/health").json() == {"status": "ok"}
+
+
+def test_server_start_widens_graph_thread_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    monkeypatch.setattr(main_module, "warm_up", lambda: None)
+    seen: list[int] = []
+
+    @main_module.app.get("/_test/executor")
+    async def executor_size() -> None:
+        loop = asyncio.get_running_loop()
+        seen.append(loop._default_executor._max_workers)
+
+    try:
+        with TestClient(main_module.app) as client:
+            client.get("/_test/executor")
+    finally:
+        main_module.app.router.routes.pop()
+
+    assert seen == [main_module.GRAPH_THREADS]

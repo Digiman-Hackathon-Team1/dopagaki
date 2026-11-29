@@ -125,7 +125,7 @@ class _CallTimer(BaseCallbackHandler):
 
 
 class _TimedAgent:
-    """그래프를 감싸 invoke·stream 설정에 콜백을 더한다. 나머지(get_state 등)는 그래프에 그대로 넘긴다."""
+    """그래프를 감싸 invoke·stream(ainvoke·astream) 설정에 콜백을 더한다. 나머지(get_state 등)는 그래프에 그대로 넘긴다."""
 
     def __init__(self, agent: Any, timer: _CallTimer) -> None:
         self._agent = agent
@@ -144,6 +144,14 @@ class _TimedAgent:
 
     def stream(self, input: Any, config: dict | None = None, **kwargs: Any) -> Any:
         return self._agent.stream(input, self._config(config), **kwargs)
+
+    async def ainvoke(
+        self, input: Any, config: dict | None = None, **kwargs: Any
+    ) -> Any:
+        return await self._agent.ainvoke(input, self._config(config), **kwargs)
+
+    def astream(self, input: Any, config: dict | None = None, **kwargs: Any) -> Any:
+        return self._agent.astream(input, self._config(config), **kwargs)
 
 
 def split_usage(usage: dict) -> dict[str, int]:

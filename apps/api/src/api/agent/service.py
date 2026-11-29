@@ -15,14 +15,15 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Generator, Iterator
-from contextlib import closing
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from functools import lru_cache
 from typing import Annotated
 from uuid import UUID, uuid4
 
+import anyio
 from fastapi import Depends
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import AIMessageChunk, BaseMessage, HumanMessage
@@ -386,22 +387,20 @@ class ChatService:
         self._settings = settings
         # 화면이 지난 턴을 다시 그리도록 턴마다 응답을 보관한다(설계 문서 10장, #94).
         self._threads = threads if threads is not None else get_thread_store()
-        self._streams: list[Generator[ChatStreamEvent, None, None]] = []
+        self._streams: list[AsyncGenerator[ChatStreamEvent, None]] = []
 
-    def close(self) -> None:
+    async def aclose(self) -> None:
         """요청이 끝날 때(연결이 끊긴 경우 포함) 이 요청이 연 스트림을 닫아 대화 잠금을 푼다.
 
-        FastAPI는 연결이 끊겨도 스트림 generator를 닫지 않아, 닫지 않으면 가비지 컬렉터가 돌 때까지 잠금이
-        남는다. generator가 그래프를 실행하는 중이면 그 단계가 끝나 멈출 때까지 기다렸다가 닫는다.
+        연결이 끊기면 FastAPI가 스트림을 취소해 보통은 이미 닫혀 있다. 끝까지 읽지 않은 채 남은 스트림도
+        가비지 컬렉터를 기다리지 않고 여기서 닫는다.
         """
         for gen in self._streams:
-            while gen.gi_running:
-                time.sleep(0.05)
-            gen.close()
+            await gen.aclose()
         self._streams.clear()
 
-    def chat(self, body: ChatRequest) -> ChatResponse:
-        turn = self._begin(*self._open(body), body)
+    async def chat(self, body: ChatRequest) -> ChatResponse:
+        turn = await self._begin(*self._open(body), body)
         response: ChatResponse | None = None
         ran = False
         try:
@@ -409,7 +408,9 @@ class ChatService:
                 response = turn.early
                 return response
             try:
-                state = self._agent.invoke(self._input(body, turn.lang), turn.config)
+                state = await self._agent.ainvoke(
+                    self._input(body, turn.lang), turn.config
+                )
             except Exception:
                 logger.exception("에이전트 실행 실패")
                 response = fallback_response(turn.thread_id, turn.lang, "error")
@@ -421,39 +422,39 @@ class ChatService:
             # 그래프가 끝까지 돌았으면 대화 기억에 남아 있으므로 다시 읽지 않는다.
             self._end(turn, body, response, stored=True if ran else None)
 
-    def stream(self, body: ChatRequest) -> Iterator[ChatStreamEvent]:
+    def stream(self, body: ChatRequest) -> AsyncIterator[ChatStreamEvent]:
         gen = self._stream(body)
         self._streams.append(gen)
         return gen
 
-    def _stream(self, body: ChatRequest) -> Generator[ChatStreamEvent, None, None]:
+    async def _stream(self, body: ChatRequest) -> AsyncGenerator[ChatStreamEvent, None]:
         """chat과 같은 순서로 처리하되, 답변 글을 만들어지는 대로 보낸다.
 
         start → progress·delta(0개 이상) → done 순서다. progress는 도구를 부르기 시작할 때 그 단계를
         알린다. done의 응답은 chat과 같고, 화면은 이어 붙인 답변을 done의 answer로 바꾼다. 답변은
         finalize가 금액을 거르기 전의 글이므로, 문장·줄이 끝날 때마다 같은 규칙(`drop_unknown_amounts`)으로 걸러 지금까지 보낸 글 뒤에 이어지는 부분만 보낸다.
 
-        start는 대화 잠금을 기다리기 전에 보낸다. 잠금은 done을 보낸 뒤 풀고, 연결이 끊기면 요청이 끝날 때
-        `close`가 스트림을 닫아 푼다.
+        start는 대화 잠금을 기다리기 전에 보낸다. 잠금은 done을 보낸 뒤 풀고, 연결이 끊기면 FastAPI가 스트림을
+        취소해(그래프 실행도 함께 취소된다) 푼다. 끝까지 읽지 않은 스트림은 요청이 끝날 때 `aclose`가 닫는다.
         """
         thread_id, key, config = self._open(body)
         yield ChatStreamStart(type="start", thread_id=thread_id)
-        turn = self._begin(thread_id, key, config, body)
+        turn = await self._begin(thread_id, key, config, body)
         sent: ChatResponse | None = None
         ran: list[bool] = []
         try:
-            # 연결이 끊겨 이 generator가 닫히면 안쪽 스트림(그래프 실행)도 바로 닫는다(yield from과 같게).
-            with closing(self._stream_turn(turn, body, ran)) as events:
-                for event in events:
+            # 이 generator가 닫히거나 취소되면 안쪽 스트림(그래프 실행)도 바로 닫는다.
+            async with aclosing(self._stream_turn(turn, body, ran)) as events:
+                async for event in events:
                     if isinstance(event, ChatStreamDone):
                         sent = event.response
                     yield event
         finally:
             self._end(turn, body, sent, stored=True if ran else None)
 
-    def _stream_turn(
+    async def _stream_turn(
         self, turn: _Turn, body: ChatRequest, ran: list[bool]
-    ) -> Iterator[ChatStreamEvent]:
+    ) -> AsyncGenerator[ChatStreamEvent, None]:
         """그래프가 끝까지 돌면 ran에 True를 넣는다(_end가 대화 기억을 다시 읽지 않게)."""
         if turn.early is not None:
             yield ChatStreamDone(type="done", response=turn.early)
@@ -463,7 +464,7 @@ class ChatService:
         answers = _AnswerStream(lambda: known_amounts(latest.get("messages", [])))
         progress = _ProgressStream()
         try:
-            for mode, data in self._agent.stream(
+            async for mode, data in self._agent.astream(
                 self._input(body, turn.lang),
                 turn.config,
                 stream_mode=["messages", "values"],
@@ -506,17 +507,24 @@ class ChatService:
         }
         return thread_id, key, config
 
-    def _begin(
+    async def _begin(
         self, thread_id: UUID, key: str, config: dict, body: ChatRequest
     ) -> _Turn:
         """대화 잠금을 잡고, 그래프 없이 끝낼 턴(대기 초과·턴 상한·데모·키 없음·하루 한도)을 가린다.
 
         턴 상한과 대기 초과는 LLM을 부르지 않으므로 하루 한도에 세지 않는다.
+
+        잠금은 스레드에서 기다려 이벤트 루프를 막지 않는다. 기다리는 동안 요청이 취소돼도 스레드가 끝날 때까지
+        취소를 미루므로(anyio 기본값) 잡은 잠금을 놓치지 않는다. 잠금을 잡은 뒤에는 await 없이 _Turn을 돌려주고,
+        부른 쪽은 바로 try/finally에서 _end로 푼다.
         """
         registry = conversations
         # 잠금 전에는 대화 기록을 읽지 않으므로 이번 메시지 글자만 본다(못 정하면 화면 언어).
         lang = detect_lang(body.message) or body.lang
-        if not registry.acquire(key, self._settings.agent_thread_wait_seconds):
+        acquired = await anyio.to_thread.run_sync(
+            registry.acquire, key, self._settings.agent_thread_wait_seconds
+        )
+        if not acquired:
             logger.warning("같은 대화의 앞 요청이 끝나지 않아 기다리지 않고 답한다")
             return _Turn(
                 thread_id=thread_id,
@@ -833,10 +841,10 @@ class _ProgressStream:
         return stages
 
 
-def get_chat_service(
+async def get_chat_service(
     agent: Annotated[CompiledStateGraph | None, Depends(get_agent)],
     settings: Annotated[AgentSettings, Depends(get_settings)],
-) -> Iterator[ChatService]:
+) -> AsyncIterator[ChatService]:
     """요청마다 서비스를 만들고, 응답이 끝나면(연결이 끊긴 경우 포함) 서비스가 연 스트림을 닫는다.
 
     router는 `scope="request"`로 받아 응답을 다 보낸 뒤에 닫히게 한다.
@@ -845,7 +853,7 @@ def get_chat_service(
     try:
         yield service
     finally:
-        service.close()
+        await service.aclose()
 
 
 class ProfileService:
