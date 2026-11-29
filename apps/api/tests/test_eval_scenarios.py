@@ -216,6 +216,18 @@ def test_roundtrip_scenarios_are_not_in_the_default_eval() -> None:
     assert set(ROUNDTRIP) <= ids
 
 
+def test_auxiliary_scenarios_run_only_when_chosen() -> None:
+    from eval_scenarios import PLAN, ROUNDTRIP, select_scenarios
+
+    default = {s.id for s in select_scenarios(None)}
+    aux = {"s2b", *ROUNDTRIP, *PLAN}
+    assert aux <= {s.id for s in SCENARIOS}
+    assert not default & aux
+    assert {"s1", "s14"} <= default
+    # 일정 질문(이슈 #116)은 --only로 고르면 돈다.
+    assert [s.id for s in select_scenarios(set(PLAN))] == list(PLAN)
+
+
 TABLE_ANSWER = """리쥬란은 회복이 조금 더 길어요.
 
 | | 리쥬란 | 쥬베룩 |

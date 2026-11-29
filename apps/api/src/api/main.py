@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -10,6 +11,17 @@ from pydantic import BaseModel
 from api.agent.router import router as agent_router
 from api.agent.service import warm_up
 from api.pricing.router import router as pricing_router
+
+# api.* 로거의 INFO 로그(턴 시간 등, 설계 문서 6장 관측)를 서버 출력에 남긴다. uvicorn은 자기 로거만 설정해,
+# 그대로 두면 WARNING 미만은 나가지 않는다.
+_api_logger = logging.getLogger("api")
+if not _api_logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    )
+    _api_logger.addHandler(_handler)
+    _api_logger.setLevel(logging.INFO)
 
 # 그래프의 동기 노드(LLM 호출·도구)는 이벤트 루프의 기본 스레드 풀에서 돈다. 기본 크기(CPU 수 + 4)는 작은
 # 배포 서버에서 동시에 LLM을 기다리는 대화 수를 제한하므로, 전에 동기 엔드포인트가 쓰던 스레드 수(40)로 맞춘다.

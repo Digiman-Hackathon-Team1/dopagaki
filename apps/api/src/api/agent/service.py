@@ -10,6 +10,7 @@ LLM 오류·시간 초과, 한 턴 단계 한도, 사용자별·전체 하루 �
 대화 기억 관리). 이 규칙은 `/chat`과 `/chat/stream`이 함께 쓰는 시작 처리(`_begin`)에 있다.
 """
 
+import json
 import logging
 import re
 import threading
@@ -62,6 +63,7 @@ from api.agent.schemas import (
     UserProfileResponse,
 )
 from api.agent.threads import ThreadStore, get_thread_store, thread_key
+from api.agent.timing import TIMING_LOG, TurnTimer
 from api.agent.tools import TOOLS
 from api.agent.tools.search_clinics import get_fx_provider
 from api.domain.catalog import get_catalog
@@ -218,16 +220,15 @@ class Conversations:
             self._seen[key] = now
             self._seen.move_to_end(key)
             for old in self._expired(now, ttl, max_threads, keep=key):
-                logger.info(
-                    "보관 기한이 지났거나 대화 수 상한을 넘은 대화를 지운다: %s", old
-                )
+                # 대화 키(사용자 ID:대화 ID)는 로그에 남기지 않는다.
+                logger.info("보관 기한이 지났거나 대화 수 상한을 넘은 대화를 지운다")
                 if delete is None:
                     continue
                 try:
                     delete(old)
                 except Exception:
                     # 다른 대화를 지우다 난 오류로 지금 요청을 실패시키지 않는다.
-                    logger.exception("대화 기억에서 대화를 지우지 못했다: %s", old)
+                    logger.exception("대화 기억에서 대화를 지우지 못했다")
 
     def _expired(
         self, now: float, ttl: float, max_threads: int, keep: str
@@ -370,6 +371,8 @@ class _Turn:
     early: ChatResponse | None
     # 잠금을 잡은 대화 목록. 잡았으면 _end에서 같은 목록에 푼다. 못 잡았으면 None.
     conversations: Conversations | None
+    # 이번 턴의 LLM 호출·도구 실행 시각. config의 callbacks에도 들어 있다(설계 문서 6장 관측).
+    timer: TurnTimer
     # early로 끝낼 때 이 대화가 대화 기억에 있는지. 턴 시작 때 읽은 상태로 정한다. 모르면 None이고 _end가 읽는다.
     stored: bool | None = None
 
@@ -419,8 +422,11 @@ class ChatService:
             ran = True
             return response
         finally:
-            # 그래프가 끝까지 돌았으면 대화 기억에 남아 있으므로 다시 읽지 않는다.
-            self._end(turn, body, response, stored=True if ran else None)
+            try:
+                # 그래프가 끝까지 돌았으면 대화 기억에 남아 있으므로 다시 읽지 않는다.
+                self._end(turn, body, response, stored=True if ran else None)
+            finally:
+                _log_timing(turn.timer, "chat", response)
 
     def stream(self, body: ChatRequest) -> AsyncIterator[ChatStreamEvent]:
         gen = self._stream(body)
@@ -437,9 +443,9 @@ class ChatService:
         start는 대화 잠금을 기다리기 전에 보낸다. 잠금은 done을 보낸 뒤 풀고, 연결이 끊기면 FastAPI가 스트림을
         취소해(그래프 실행도 함께 취소된다) 푼다. 끝까지 읽지 않은 스트림은 요청이 끝날 때 `aclose`가 닫는다.
         """
-        thread_id, key, config = self._open(body)
+        thread_id, key, config, timer = self._open(body)
         yield ChatStreamStart(type="start", thread_id=thread_id)
-        turn = await self._begin(thread_id, key, config, body)
+        turn = await self._begin(thread_id, key, config, timer, body)
         sent: ChatResponse | None = None
         ran: list[bool] = []
         try:
@@ -448,9 +454,13 @@ class ChatService:
                 async for event in events:
                     if isinstance(event, ChatStreamDone):
                         sent = event.response
+                        turn.timer.mark_done()
                     yield event
         finally:
-            self._end(turn, body, sent, stored=True if ran else None)
+            try:
+                self._end(turn, body, sent, stored=True if ran else None)
+            finally:
+                _log_timing(turn.timer, "stream", sent)
 
     async def _stream_turn(
         self, turn: _Turn, body: ChatRequest, ran: list[bool]
@@ -480,6 +490,7 @@ class ChatService:
                 for stage in progress.feed(chunk):
                     yield ChatStreamProgress(type="progress", stage=stage)
                 if text := answers.feed(chunk):
+                    turn.timer.mark_first_delta()
                     yield ChatStreamDelta(type="delta", text=text)
             state = latest or self._agent.get_state(turn.config).values
             ran.append(True)
@@ -494,8 +505,9 @@ class ChatService:
             type="done", response=self._respond(state, turn.thread_id, turn.lang)
         )
 
-    def _open(self, body: ChatRequest) -> tuple[UUID, str, dict]:
-        """대화 ID, 대화 기억 키, 그래프 설정을 정한다."""
+    def _open(self, body: ChatRequest) -> tuple[UUID, str, dict, TurnTimer]:
+        """대화 ID, 대화 기억 키, 그래프 설정, 턴 시간 기록을 정한다. 턴 시간은 여기서부터 잰다."""
+        timer = TurnTimer()
         thread_id = body.thread_id or uuid4()
         # 다른 사용자의 대화 ID로 대화를 이어 읽지 못하도록 사용자 ID와 묶어 저장한다.
         key = thread_key(body.user_id, thread_id)
@@ -504,11 +516,17 @@ class ChatService:
             "configurable": {"thread_id": key, "user_id": str(body.user_id)},
             # 단계 한도는 그래프가 먼저 멈춘다. 이 값은 그보다 넉넉한 안전장치다(노드 4개 + 단계마다 2개).
             "recursion_limit": self._settings.agent_max_steps * 2 + 10,
+            "callbacks": [timer],
         }
-        return thread_id, key, config
+        return thread_id, key, config, timer
 
     async def _begin(
-        self, thread_id: UUID, key: str, config: dict, body: ChatRequest
+        self,
+        thread_id: UUID,
+        key: str,
+        config: dict,
+        timer: TurnTimer,
+        body: ChatRequest,
     ) -> _Turn:
         """대화 잠금을 잡고, 그래프 없이 끝낼 턴(대기 초과·턴 상한·데모·키 없음·하루 한도)을 가린다.
 
@@ -533,6 +551,7 @@ class ChatService:
                 lang=lang,
                 early=fallback_response(thread_id, lang, "busy"),
                 conversations=None,
+                timer=timer,
             )
         stored: bool | None = None
         try:
@@ -559,6 +578,7 @@ class ChatService:
             lang=lang,
             early=early,
             conversations=registry,
+            timer=timer,
             stored=stored if early is not None else None,
         )
 
@@ -731,6 +751,25 @@ class ChatService:
             return None
         logger.info("데모 대본 %s의 녹화 응답으로 답한다", script.id)
         return response
+
+
+def _log_timing(timer: TurnTimer, mode: str, response: ChatResponse | None) -> None:
+    """턴별 도구 호출과 소요 시간을 구조화 로그로 남긴다(설계 문서 6장 관측, #116).
+
+    로그 레코드의 `turn_timing`에 같은 값을 담아, 측정 스크립트가 문장을 다시 읽지 않고 쓴다.
+    기록에 실패해도 응답에는 영향을 주지 않는다.
+    """
+    try:
+        fallback = response.fallback if response is not None else "no_response"
+        record = timer.record(mode=mode, fallback=fallback)
+        logger.info(
+            "%s %s",
+            TIMING_LOG,
+            json.dumps(record, ensure_ascii=False),
+            extra={"turn_timing": record},
+        )
+    except Exception:
+        logger.exception("턴 시간을 기록하지 못했다")
 
 
 # 문장이나 줄이 끝나는 곳. 금액 검사는 문장·줄 단위라 여기까지만 보낸다.

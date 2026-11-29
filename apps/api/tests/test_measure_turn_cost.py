@@ -1,5 +1,6 @@
-"""`scripts/measure_turn_cost.py`의 토큰 분해·비용·요약 계산과 가짜 LLM 한 바퀴(이슈 #59)."""
+"""`scripts/measure_turn_cost.py`의 토큰 분해·비용·요약 계산과 가짜 LLM 한 바퀴(이슈 #59, #116)."""
 
+import logging
 import sys
 from pathlib import Path
 
@@ -12,15 +13,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from eval_scenarios import Scenario, Turn
 from measure_turn_cost import (
-    _CallTimer,
     _GraphLogCounter,
     _run_scenario,
-    _TimedAgent,
+    _TimingCapture,
+    attach_timing,
     input_cost,
     p90,
     split_usage,
+    summarize_phases,
     summarize_roundtrips,
     summarize_rows,
+    turn_phases,
 )
 
 from api.agent import service as agent_service
@@ -146,7 +149,17 @@ def client(monkeypatch: pytest.MonkeyPatch):
     app.dependency_overrides.clear()
 
 
-def test_run_scenario_records_calls_and_stream_timing(client: TestClient) -> None:
+@pytest.fixture
+def timing():
+    capture = _TimingCapture()
+    attach_timing(capture)
+    yield capture
+    logging.getLogger("api.agent.service").removeHandler(capture)
+
+
+def test_run_scenario_records_calls_and_stream_timing(
+    client: TestClient, timing: _TimingCapture
+) -> None:
     graph = build_graph(
         fake_model(
             tool_call("search_clinics", {"menu_id": "rejuran-2cc"}),
@@ -156,9 +169,7 @@ def test_run_scenario_records_calls_and_stream_timing(client: TestClient) -> Non
         tools=TOOLS,
         checkpointer=InMemorySaver(),
     )
-    timer = _CallTimer()
-    timed = _TimedAgent(graph, timer)
-    app.dependency_overrides[get_agent] = lambda: timed
+    app.dependency_overrides[get_agent] = lambda: graph
     scenario = Scenario(
         "t1",
         "테스트",
@@ -167,7 +178,7 @@ def test_run_scenario_records_calls_and_stream_timing(client: TestClient) -> Non
         (Turn("리쥬란 싼 곳"), Turn("귀국은 모레예요")),
     )
 
-    rows = _run_scenario(client, graph, scenario, "x", 1, _GraphLogCounter(), timer)
+    rows = _run_scenario(client, graph, scenario, "x", 1, _GraphLogCounter(), timing)
 
     calls = [r for r in rows if r["kind"] == "call"]
     turns = [r for r in rows if r["kind"] == "turn"]
@@ -183,12 +194,17 @@ def test_run_scenario_records_calls_and_stream_timing(client: TestClient) -> Non
         assert t["failures"] == []
         assert 0 <= t["start_s"] <= t["ttft_s"] <= t["total_s"]
 
-    # 콜백이 잰 호출 시간이 기록에 남은 응답과 하나씩 맞고, 도구 시간은 도구 이름과 함께 남는다.
+    # 서버 로그의 호출 시간이 기록에 남은 응답과 하나씩 맞고, 도구 시간은 도구 이름과 함께 남는다.
     assert [len(t["llm_s"]) for t in turns] == [2, 1]
     assert all(c["llm_s"] is not None and c["llm_s"] >= 0 for c in calls)
     assert [c["last"] for c in calls] == [False, True, True]
     assert [x["name"] for x in turns[0]["tool_s"]] == ["search_clinics"]
     assert turns[1]["tool_s"] == []
+    # 구간을 나눌 서버 로그가 턴마다 남고, 답을 쓴 호출에는 answer 시작 시각이 있다.
+    assert all(t["server"]["mode"] == "stream" for t in turns)
+    assert calls[1]["t"]["answer"] is not None
+    phases = turn_phases(turns[0])
+    assert phases is not None and phases["sentence_wait"] >= 0
 
 
 def test_roundtrip_summary_splits_middle_and_last_calls() -> None:
@@ -230,3 +246,113 @@ def test_roundtrip_summary_reads_old_records_without_timing() -> None:
 
     assert s["middle_llm_median"] is None and s["last_llm_median"] is None
     assert s["tool_median"] == {}
+
+
+def _timed_turn(
+    ttft: float, calls: list[dict], tools: list[dict], first_delta: float | None
+) -> dict:
+    return {
+        **_turn(ttft, 10.0),
+        "server": {
+            "mode": "stream",
+            "fallback": None,
+            "total_s": 10.0,
+            "first_delta_s": first_delta,
+            "llm": calls,
+            "tools": tools,
+        },
+    }
+
+
+def test_turn_phases_split_the_answer_call() -> None:
+    turn = _timed_turn(
+        6.5,
+        [
+            {
+                "start": 0.1,
+                "first": 1.0,
+                "text": None,
+                "answer": None,
+                "end": 2.0,
+                "tools": ["plan_trip"],
+            },
+            {
+                "start": 2.1,
+                "first": 3.0,
+                "text": 5.0,
+                "answer": 5.5,
+                "end": 9.0,
+                "reasoning": 800,
+            },
+        ],
+        [{"name": "plan_trip", "start": 2.0, "end": 2.05}],
+        6.0,
+    )
+
+    p = turn_phases(turn)
+
+    assert p["before_llm"] == pytest.approx(0.1)
+    assert p["middle_llm"] == pytest.approx(1.9)
+    assert p["tools"] == pytest.approx(0.05)
+    # 2.1(마지막 호출 시작) - 0.1 - 1.9 - 0.05
+    assert p["between"] == pytest.approx(0.05)
+    assert p["last_wait"] == pytest.approx(0.9)
+    assert p["last_thinking"] == pytest.approx(2.0)
+    assert p["last_preamble"] == pytest.approx(0.5)
+    assert p["sentence_wait"] == pytest.approx(0.5)
+    assert p["after_text"] == pytest.approx(4.0)
+    assert p["last_reasoning"] == 800
+
+
+def test_turn_phases_skip_failed_calls_and_missing_logs() -> None:
+    failed = {"start": 0.0, "end": 1.0, "error": "TimeoutError"}
+    answer = {"start": 1.0, "first": 1.5, "text": 1.5, "answer": 2.0, "end": 3.0}
+    empty = {"start": 0.0, "first": 0.5, "text": None, "answer": None, "end": 1.0}
+    turn = _timed_turn(2.5, [failed, empty, answer], [], 2.5)
+
+    p = turn_phases(turn)
+
+    # 실패한 호출과 빈 응답이라 다시 보낸 호출은 도구 고르는 호출로 세지 않고 노드 사이에 들어간다.
+    assert p["middle_llm"] == 0
+    assert p["between"] == pytest.approx(1.0)
+    assert p["last_thinking"] == 0
+    assert turn_phases(_turn(1.0, 2.0)) is None
+    # delta 없는 턴(질문 묶음만 보냄)은 문장 대기를 잴 수 없다.
+    assert turn_phases(_timed_turn(3.0, [answer], [], None))["sentence_wait"] is None
+    # 시세표 안내로 끝난 턴과, 도구를 부른 채 멈춘 턴(단계 한도 등)은 나누지 않는다.
+    fallback = _timed_turn(3.0, [answer], [], 2.5)
+    fallback["server"]["fallback"] = "error"
+    assert turn_phases(fallback) is None
+    stuck = {**answer, "tools": ["search_clinics"]}
+    assert turn_phases(_timed_turn(3.0, [stuck], [], None)) is None
+
+
+def test_summarize_phases_splits_ttft_by_thinking() -> None:
+    def answer(reasoning: int) -> dict:
+        return {
+            "start": 0.0,
+            "first": 1.0,
+            "text": 1.0 + reasoning / 1000,
+            "answer": 2.0 + reasoning / 1000,
+            "end": 5.0,
+            "reasoning": reasoning,
+        }
+
+    rows = [
+        _timed_turn(10.0, [answer(2000)], [], 9.0),
+        _timed_turn(4.0, [answer(0)], [], 3.0),
+        _timed_turn(5.0, [answer(0)], [], 4.0),
+    ]
+
+    s = summarize_phases(rows)
+
+    assert s["timed"] == 3
+    assert s["last_thinking_turns"] == 1
+    assert s["ttft_thinking"] == 10.0
+    assert s["ttft_plain"] == 4.5
+    # thinking 토큰 수를 모르는 턴은 어느 쪽에도 넣지 않는다.
+    unknown = _timed_turn(20.0, [{**answer(0), "reasoning": None}], [], 19.0)
+    s = summarize_phases([*rows, unknown])
+    assert s["reasoning_unknown"] == 1
+    assert s["ttft_plain"] == 4.5
+    assert s["last_thinking"] == 0.0
