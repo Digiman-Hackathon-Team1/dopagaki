@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MotionConfig } from 'motion/react';
 import { Toaster, toast } from 'sonner';
@@ -28,10 +28,15 @@ import { createBrandDopamineBurst } from '@/components/dopamine-burst.ts';
 import {
   buildClinicUrl,
   detectAppBasePath,
+  getMenuPickerLabel,
   loadSavedClinicIds,
+  loadSavedClinicPlans,
   parseRoute,
-  saveClinicIds,
-  toggleSavedClinicId
+  removeSavedClinic,
+  restoreSavedClinics,
+  saveClinicPlan,
+  toggleSavedClinicId,
+  type SavedClinicPlan
 } from '@/lib/clinic-helpers.ts';
 import {
   TRAIT_FILTERS,
@@ -43,7 +48,8 @@ import { SvgIcon } from '@/components/SvgIcon.tsx';
 import { ClinicPageView } from '@/components/ClinicPageView.tsx';
 import { BrandGroupList } from '@/components/BrandGroupList.tsx';
 import { TreatmentInfoView } from '@/components/TreatmentInfoView.tsx';
-import { ConciergeView } from '@/components/ConciergeView.tsx';
+import { AgentConsultView } from '@/components/AgentConsultView.tsx';
+import { useAgentChat } from '@/components/agent/useAgentChat';
 import { SavedClinicsView } from '@/components/SavedClinicsView.tsx';
 import { MenuEmoji } from '@/components/emoji.tsx';
 import QRCode from 'qrcode';
@@ -54,7 +60,6 @@ import {
   GuideDrawerModal,
   ShareQrModal
 } from '@/components/Modals.tsx';
-import Magnet from '@/components/Magnet.tsx';
 import { AnimatedBackground } from '@/components/motion-primitives/animated-background.tsx';
 
 const dataset = rawDataset as unknown as PriceDataset;
@@ -64,6 +69,15 @@ const initialNaverFx = rawNaverFx as unknown as NaverFxSnapshot;
 
 
 const SESSION_LOC_KEY = 'dopagaki_user_loc_v1';
+
+// 개발용 주소 /agent-dev는 실제 앱을 AI 상담 탭으로 연다. 따로 만든 화면이 없어 상담 탭과 늘 같다.
+// 개발 서버에서는 항상, 배포 빌드에서는 VITE_AGENT_DEV=true일 때만 받는다.
+// 앱 경로 규칙(병원 상세 /clinic/...)이 그대로 맞도록, 앱 기준 경로를 정하기 전에 주소를 '/'로 바꾼다.
+const AGENT_DEV_ENABLED = import.meta.env.DEV || import.meta.env.VITE_AGENT_DEV === 'true';
+const OPEN_AGENT_TAB = AGENT_DEV_ENABLED && /^\/agent-dev\/?$/.test(window.location.pathname);
+if (OPEN_AGENT_TAB) {
+  window.history.replaceState(window.history.state, '', '/' + window.location.search + window.location.hash);
+}
 const APP_BASE_PATH = detectAppBasePath(window.location.pathname);
 
 const PRIMARY_AREAS: Array<{ id: AreaId; ko: string; ja: string }> = [
@@ -208,18 +222,7 @@ function MisregWord({ word }: { word: string }) {
   );
 }
 
-// 개발 서버에서는 항상, 배포 빌드에서는 VITE_AGENT_DEV=true일 때만 개발용 상담 화면을 넣는다.
-const AGENT_DEV_ENABLED = import.meta.env.DEV || import.meta.env.VITE_AGENT_DEV === 'true';
-const AgentDev = AGENT_DEV_ENABLED ? lazy(() => import('./dev/AgentDev')) : null;
-
 export function App() {
-  if (AgentDev && /^\/agent-dev\/?$/.test(window.location.pathname)) {
-    return <Suspense fallback={null}><AgentDev /></Suspense>;
-  }
-  return <ClinicApp />;
-}
-
-function ClinicApp() {
   const initialQuery = useMemo(() => parseHomeQuery(window.location.search), []);
   const initialRoute = useMemo(() => parseRoute(window.location.pathname, APP_BASE_PATH), []);
   const initialClinicParams = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -244,10 +247,23 @@ function ClinicApp() {
   const [guideOpen, setGuideOpen] = useState<boolean>(false);
   const [shareOpen, setShareOpen] = useState<boolean>(false);
   const [shareLang, setShareLang] = useState<Lang>(lang);
-  const [activeTab, setActiveTab] = useState<'list' | 'info' | 'recommend' | 'saved'>('list');
+  // AI 상담 대화. 다른 탭(시세표 안내 포함)에 다녀와도 남도록 App이 가진다.
+  const agentChat = useAgentChat(lang, (turn) => {
+    track('concierge_agent', {
+      cards: turn.reply?.cards.length ?? 0,
+      fallback: turn.reply ? (turn.reply.fallback ?? 'none') : turn.status
+    });
+  });
+  const [activeTab, setActiveTab] = useState<'list' | 'info' | 'recommend' | 'saved'>(
+    OPEN_AGENT_TAB ? 'recommend' : 'list'
+  );
   const [infoMenuId, setInfoMenuId] = useState<string>(initialQuery.menuId);
-  const lastMainTabRef = useRef<'list' | 'info' | 'recommend' | 'saved'>('list');
+  const lastMainTabRef = useRef<'list' | 'info' | 'recommend' | 'saved'>(OPEN_AGENT_TAB ? 'recommend' : 'list');
   const [savedClinicIds, setSavedClinicIds] = useState<string[]>(() => loadSavedClinicIds());
+  const [savedClinicPlans, setSavedClinicPlans] = useState<Record<string, SavedClinicPlan>>(() =>
+    loadSavedClinicPlans()
+  );
+  const [clinicFocusCalc, setClinicFocusCalc] = useState<boolean>(false);
 
   const [userLocation, setUserLocation] = useState<GeoPoint | null>(() => loadCachedUserLocation());
   const [locatingUser, setLocatingUser] = useState<boolean>(false);
@@ -596,7 +612,8 @@ function ClinicApp() {
     placeId: string,
     pushHistory: boolean,
     initialMenus?: string[],
-    initialVisits = 1
+    initialVisits = 1,
+    options?: { focusCalc?: boolean }
   ) => {
     const place = dataset.places.find((p) => p.id === placeId);
     if (!place) return;
@@ -615,6 +632,7 @@ function ClinicApp() {
 
     setClinicSelectedMenus(nextMenus);
     setClinicVisits(nextVisits);
+    setClinicFocusCalc(Boolean(options?.focusCalc));
     setActiveClinicId(place.id);
 
     if (pushHistory) {
@@ -631,11 +649,14 @@ function ClinicApp() {
         // ignore
       }
     }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    if (!options?.focusCalc) {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
   };
 
   const navigateToHome = (pushHistory: boolean, targetScroll?: 'list') => {
     setActiveClinicId(null);
+    setClinicFocusCalc(false);
     if (pushHistory) {
       try {
         const nextUrl = buildHomeUrl({
@@ -994,23 +1015,21 @@ function ClinicApp() {
           </button>
 
           <div className="shright">
-            <Magnet padding={44} magnetStrength={5} maxOffset={5}>
-              <button
-                type="button"
-                className="sh-btn"
-                id="head-share-btn"
-                aria-label={copy.shareBtn}
-                title={copy.shareBtn}
-                onClick={() => {
-                  triggerHaptic(6);
-                  setShareLang(lang);
-                  setShareOpen(true);
-                }}
-              >
-                <Share2 size={15} strokeWidth={2.2} />
-                <span id="head-share-label">{copy.shareBtn}</span>
-              </button>
-            </Magnet>
+            <button
+              type="button"
+              className="sh-btn"
+              id="head-share-btn"
+              aria-label={copy.shareBtn}
+              title={copy.shareBtn}
+              onClick={() => {
+                triggerHaptic(6);
+                setShareLang(lang);
+                setShareOpen(true);
+              }}
+            >
+              <Share2 size={15} strokeWidth={2.2} />
+              <span id="head-share-label">{copy.shareBtn}</span>
+            </button>
 
             <div className="lang-switch has-mp-bg" id="head-lang-switch" role="group" aria-label="Language">
               <AnimatedBackground
@@ -1072,6 +1091,13 @@ function ClinicApp() {
               }}
               onShowToast={showToast}
               onSavedIdsChange={setSavedClinicIds}
+              onSavedStateChange={(ids, plans) => {
+                setSavedClinicIds(ids);
+                setSavedClinicPlans(plans);
+              }}
+              savedPlan={savedClinicPlans[activeClinicPlace.id] ?? null}
+              backTo={lastMainTabRef.current}
+              focusBundleEditor={clinicFocusCalc}
               onRequestLocation={() => requestUserLocation({ silent: false })}
             />
           </div>
@@ -1084,25 +1110,70 @@ function ClinicApp() {
             onHaptic={() => triggerHaptic(6)}
           />
         ) : activeTab === 'recommend' ? (
-          <ConciergeView
+          <AgentConsultView
             lang={lang}
-            dataset={dataset}
-            naverFx={naverFx}
-            krwPer100Jpy={krwPer100Jpy}
-            includeVat={includeVat}
+            chat={agentChat}
+            savedIds={savedClinicIds}
+            onToggleSaveClinic={(pid, bundleMenuIds) => {
+              triggerHaptic(8);
+              const res = toggleSavedClinicId(pid, { menuIds: bundleMenuIds, visits: 1 });
+              setSavedClinicIds(res.ids);
+              setSavedClinicPlans(res.plans);
+              const target = dataset.places.find((p) => p.id === pid);
+              const pName = target ? (isJa ? target.nameJa : target.nameKo) : '';
+              const multiCount = (bundleMenuIds?.length ?? 0) >= 2 ? bundleMenuIds!.length : 0;
+              showToast(
+                isJa
+                  ? res.saved
+                    ? pName
+                      ? multiCount
+                        ? `${pName}（${multiCount}施術セット）を保存しました`
+                        : `${pName}を保存しました`
+                      : 'このクリニックを保存しました'
+                    : pName
+                      ? `${pName}の保存を解除しました`
+                      : '保存を解除しました'
+                  : res.saved
+                    ? pName
+                      ? multiCount
+                        ? `${pName} (${multiCount}개 묶음) 저장했어요`
+                        : `${pName} 저장했어요`
+                      : '이 병원을 저장했어요'
+                    : pName
+                      ? `${pName} 저장을 해제했어요`
+                      : '저장을 해제했어요',
+                res.saved,
+                {
+                  label: isJa ? '元に戻す' : '되돌리기',
+                  onClick: () => {
+                    if (res.saved) {
+                      const reverted = removeSavedClinic(pid);
+                      setSavedClinicIds(reverted.ids);
+                      setSavedClinicPlans(reverted.plans);
+                    } else {
+                      const restored = saveClinicPlan(
+                        pid,
+                        res.previousPlan?.menuIds ?? bundleMenuIds ?? [],
+                        res.previousPlan?.visits ?? 1
+                      );
+                      setSavedClinicIds(restored.ids);
+                      setSavedClinicPlans(restored.plans);
+                    }
+                  }
+                }
+              );
+            }}
             onOpenClinic={(pid, menus) => {
               triggerHaptic(10);
               if (menus[0]) setMenuId(menus[0]);
               navigateToClinic(pid, true, menus, 1);
             }}
-            onApplyMenu={(selectedMenuId) => {
+            onOpenPriceTable={() => {
               triggerHaptic(10);
-              setMenuId(selectedMenuId);
               lastMainTabRef.current = 'list';
               setActiveTab('list');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            onShowToast={showToast}
             onHaptic={() => triggerHaptic(6)}
           />
         ) : activeTab === 'saved' ? (
@@ -1110,17 +1181,21 @@ function ClinicApp() {
             lang={lang}
             dataset={dataset}
             savedIds={savedClinicIds}
+            savedPlans={savedClinicPlans}
             defaultMenuId={menuId}
             krwPer100Jpy={krwPer100Jpy}
             includeVat={includeVat}
             userLocation={userLocation}
-            onOpenClinic={(pid, targetMenuId) => {
+            onOpenClinic={(pid, targetMenuIds, targetVisits = 1, focusBundleEditor = false) => {
               triggerHaptic(8);
-              navigateToClinic(pid, true, [targetMenuId], 1);
+              navigateToClinic(pid, true, targetMenuIds, targetVisits, {
+                focusCalc: focusBundleEditor
+              });
             }}
             onRemoveClinic={(place) => {
-              const res = toggleSavedClinicId(place.id);
+              const res = removeSavedClinic(place.id);
               setSavedClinicIds(res.ids);
+              setSavedClinicPlans(res.plans);
               const pName = isJa ? place.nameJa : place.nameKo;
               showToast(
                 isJa ? `${pName}の保存を解除しました` : `${pName} 저장을 해제했어요`,
@@ -1128,25 +1203,33 @@ function ClinicApp() {
                 {
                   label: isJa ? '元に戻す' : '되돌리기',
                   onClick: () => {
-                    const reverted = toggleSavedClinicId(place.id);
-                    setSavedClinicIds(reverted.ids);
+                    const restored = saveClinicPlan(
+                      place.id,
+                      res.previousPlan?.menuIds ?? [],
+                      res.previousPlan?.visits ?? 1
+                    );
+                    setSavedClinicIds(restored.ids);
+                    setSavedClinicPlans(restored.plans);
                   }
                 }
               );
             }}
             onClearAll={() => {
-              const prev = [...savedClinicIds];
-              if (prev.length === 0) return;
-              saveClinicIds([]);
-              setSavedClinicIds([]);
+              const prevIds = [...savedClinicIds];
+              const prevPlans = { ...savedClinicPlans };
+              if (prevIds.length === 0) return;
+              const cleared = restoreSavedClinics([], {});
+              setSavedClinicIds(cleared.ids);
+              setSavedClinicPlans(cleared.plans);
               showToast(
                 isJa ? '保存リストを空にしました' : '저장 목록을 모두 비웠어요',
                 false,
                 {
                   label: isJa ? '元に戻す' : '되돌리기',
                   onClick: () => {
-                    const restored = saveClinicIds(prev);
-                    setSavedClinicIds(restored);
+                    const restored = restoreSavedClinics(prevIds, prevPlans);
+                    setSavedClinicIds(restored.ids);
+                    setSavedClinicPlans(restored.plans);
                   }
                 }
               );
@@ -1167,32 +1250,31 @@ function ClinicApp() {
           <div className="home-view" id="home-view">
             <section className="quickbar" id="controls" aria-label={isJa ? '施術と絞り込み' : '시술과 필터'}>
                 <div className="treat-grid treat-row" id="treat-grid" role="group" aria-label="Treatment">
-                  {dataset.menus.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      data-id={m.id}
-                      className="treat-cell"
-                      data-menu={m.id}
-                      aria-pressed={m.id === activeMenu.id}
-                      onClick={() => {
-                        if (m.id !== menuId) {
-                          triggerHaptic(6);
-                          setMenuId(m.id);
-                        }
-                      }}
-                    >
-                      <MenuEmoji menuId={m.id} size={16} className="treat-emoji" />
-                      {m.id === 're2o-5cc' ? (
+                  {dataset.menus.map((m) => {
+                    const picker = getMenuPickerLabel(m, isJa);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        data-id={m.id}
+                        className="treat-cell"
+                        data-menu={m.id}
+                        aria-pressed={m.id === activeMenu.id}
+                        onClick={() => {
+                          if (m.id !== menuId) {
+                            triggerHaptic(6);
+                            setMenuId(m.id);
+                          }
+                        }}
+                      >
+                        <MenuEmoji menuId={m.id} size={16} className="treat-emoji" />
                         <span className="treat-label">
-                          {isJa ? 'ブナジュ' : '리투오'}
-                          <span className="treat-alias">{isJa ? '韓: リトゥオ' : '일: 부나주'}</span>
+                          {picker.main}
+                          {picker.alias && <span className="treat-alias">{picker.alias}</span>}
                         </span>
-                      ) : (
-                        <span className="treat-label">{isJa ? m.shortJa : m.shortKo}</span>
-                      )}
-                    </button>
-                  ))}
+                      </button>
+                    );
+                  })}
                 </div>
                 <div className="quick-tools">
                     <div className="sorts has-mp-bg" id="sorts-switch" role="group" aria-label="Sort">

@@ -11,6 +11,7 @@ import {
   RECOMMENDER_SCHEDULES,
   TREATMENT_DOWNTIME,
   TREATMENT_EFFECTS,
+  areSavedPlansEqual,
   buildClinicUrl,
   buildInquiryMessages,
   buildOrderSheetMessages,
@@ -19,8 +20,14 @@ import {
   computeClinicBundle,
   detectAppBasePath,
   findNearbyClinics,
+  loadSavedClinicIds,
+  loadSavedClinicPlans,
   parseRoute,
-  recommendTreatments
+  recommendTreatments,
+  removeSavedClinic,
+  restoreSavedClinics,
+  saveClinicPlan,
+  toggleSavedClinicId
 } from './clinic-helpers.ts';
 import {
   BRAND_REVIEWS,
@@ -667,6 +674,101 @@ test('all 137 verified clinics have realistic 5.0-scale AI ratings with 4 axes a
   }
 });
 
+test('AI rating audit invariants: 9-menu pricing, FTC cap, external complaints, truthful specialist/new-clinic copy, zero stale links', () => {
+  const byId = (id: string) => dataset.places.find((p) => p.id === id)!;
+  const staleLinkRe =
+    /아래\s*[0-9]*개?\s*링크|하단\s*[0-9]*개?\s*링크|위·아래.*링크|아래\s*최신\s*링크|아래\s*링크|상세\s*링크\s*확인|링크\s*확인|외부\s*링크|下の[0-9]*リンク|下の外部リンク|下の最新リンク|詳細リンク確認|下の最新口コミ/;
+
+  for (const place of dataset.places) {
+    const ai = getClinicAiRating(place, dataset.places);
+    const rev = getBrandReview(place);
+    const hasFtc = getClinicSafetyAudit(place).alerts.some((a) => a.id === 'ftc_prepaid');
+    const trans = ai.axes.find((a) => a.id === 'transparency')!;
+    const careReason = ai.reasons.find((r) => r.key === 'care')!;
+    const readyReason = ai.reasons.find((r) => r.key === 'readiness')!;
+
+    if (hasFtc) {
+      assert.ok(
+        trans.score <= 4.5,
+        `FTC prepaid clinic ${place.id} exceeded transparency cap 4.5: got ${trans.score}`
+      );
+      const transReason = ai.reasons.find((r) => r.key === 'transparency')!;
+      assert.ok(transReason.bodyKo.includes('공정위'), `Missing KO FTC note on ${place.id}`);
+      assert.ok(transReason.bodyJa.includes('公取委'), `Missing JA FTC note on ${place.id}`);
+    }
+
+    assert.equal(
+      /피부과\s*전문의/.test(careReason.bodyKo),
+      false,
+      `Unexpected "피부과 전문의" claim on ${place.id}: ${careReason.bodyKo}`
+    );
+    const specialistBadge = rev.traits.find((t) => t.labelKo.includes('전문의'));
+    if (specialistBadge) {
+      const posText = `${rev.vibeKo} ${rev.shortTagKo} ${rev.prosKo.join(' ')}`;
+      assert.ok(/전문의/.test(posText), `False specialist badge on ${place.id}`);
+    }
+
+    assert.equal(careReason.bodyKo.includes('지적 지적'), false, `Duplicate word typo on ${place.id}`);
+
+    if (ai.isNewClinic || ai.verificationTier === 'limited') {
+      assert.equal(
+        readyReason.bodyKo.includes('캐시닥·모두닥·여신티켓'),
+        false,
+        `Misleading readiness claim on limited/new clinic ${place.id}`
+      );
+    }
+
+    const reviewBlob = [
+      rev.shortTagKo,
+      rev.shortTagJa,
+      rev.sourcesLabelKo,
+      rev.sourcesLabelJa,
+      rev.branchNoticeKo ?? '',
+      rev.branchNoticeJa ?? '',
+      ...rev.prosKo,
+      ...rev.prosJa,
+      ...rev.watchoutsKo,
+      ...rev.watchoutsJa,
+      ai.summaryKo,
+      ai.summaryJa,
+      ...ai.reasons.flatMap((r) => [r.bodyKo, r.bodyJa])
+    ].join('\n');
+    const staleMatch = reviewBlob.match(staleLinkRe);
+    assert.equal(
+      staleMatch,
+      null,
+      `Stale removed-link wording on ${place.id}: ${staleMatch?.[0]}`
+    );
+  }
+
+  const uniWangsimni = getClinicAiRating(byId('uni-wangsimni'), dataset.places);
+  assert.ok(uniWangsimni.reasons[1].bodyKo.includes('검증된 7개 공식가'));
+  const xenia = getClinicAiRating(byId('xenia-gangnam'), dataset.places);
+  assert.ok(xenia.reasons[1].bodyKo.includes('검증된 9개 공식가'));
+
+  const changdong = getClinicAiRating(byId('uni-changdong'), dataset.places);
+  assert.ok(changdong.overall <= 4.0);
+  assert.ok(changdong.axes.find((a) => a.id === 'care')!.score <= 4.0);
+  const toxSinnon = getClinicAiRating(byId('toxnfill-sinnonhyeon'), dataset.places);
+  assert.ok(toxSinnon.axes.find((a) => a.id === 'care')!.score <= 3.8);
+
+  const balsan = getClinicAiRating(byId('vands-balsan'), dataset.places);
+  assert.equal(balsan.isNewClinic, true);
+  assert.equal(balsan.openedDate, '2026.11.25');
+  assert.equal(balsan.reasons[2].bodyKo.includes('표준 시술 만족도가 확인됐습니다'), false);
+  assert.ok(balsan.reasons[2].bodyKo.includes('2026.11.25 신규 개원'));
+  assert.ok(balsan.reasons[3].bodyKo.includes('2026.11.25 신규 개원'));
+  assert.ok(balsan.reasons[4].bodyKo.includes('2026.11.25 신규 개원'));
+
+  for (const id of ['drevers-nowon', 'uni-changdong', 'daybeau-balsan', 'drdesigner-yeongdeungpo', 'cellin-yeonsinnae']) {
+    const badge = getBrandReview(byId(id)).traits.find((t) => t.id === 'careful');
+    assert.equal(badge?.labelKo, '1:1 맞춤');
+  }
+  assert.ok(
+    getClinicAiRating(byId('lienjang-gangnam'), dataset.places).reasons[2].bodyKo.includes('전문의 연계 진료')
+  );
+});
+
 test('1회 체험가 주의 문구 및 Wave 1-2 보강 공식 스크린샷/가격 100% 정합성 검증', () => {
   const clinicPageSrc = fs.readFileSync(path.resolve(__dirname, '../components/ClinicPageView.tsx'), 'utf8');
   assert.ok(
@@ -812,7 +914,8 @@ test('100% of remaining 137 clinics and 735 offered prices across 9 treatments h
     '../components/ClinicBookingSheet.tsx',
     '../components/FeeTransparencyBox.tsx',
     '../components/TreatmentInfoView.tsx',
-    '../components/ConciergeView.tsx',
+    '../components/AgentConsultView.tsx',
+    '../components/agent/copy.ts',
     'i18n.ts'
   ]) {
     const content = fs.readFileSync(path.resolve(__dirname, rel), 'utf8');
@@ -1117,7 +1220,12 @@ test('verified external review posts are strictly branch-exact summaries, old re
     'Expected 밴스의원 신촌역 post mapped strictly to vands-sinchon'
   );
   const daybeauMd = dataset.places.find((p) => p.id === 'daybeau-myeongdong')!;
-  assert.equal(getExternalReviewPosts(daybeauMd, 'ko').length, 0, 'Must NOT attach 명동2호점 posts to 명동더프리미엄점');
+  const daybeauMdPosts = getExternalReviewPosts(daybeauMd, 'ko');
+  assert.ok(daybeauMdPosts.length >= 1, 'Expected verified 남대문로 90 N빌딩 6층 reviews for daybeau-myeongdong');
+  assert.ok(
+    daybeauMdPosts.every((p) => !p.summaryKo.includes('2호점')),
+    'Must NOT attach 명동2호점 posts to 명동더프리미엄점'
+  );
 
   // Verify deleted old review boxes are absent from clinic-page.ts
   const clinicPageSrc = fs.readFileSync(path.resolve(__dirname, '../components/ClinicPageView.tsx'), 'utf8');
@@ -1222,4 +1330,79 @@ test('motion primitives, Apple spring physics, and CSS motion craft invariants',
     [],
     `Found unguarded word-break: keep-all (breaks Japanese wrapping): ${unguardedKeepAll.join('; ')}`
   );
+});
+
+test('hidden proof screenshots: every key is a real offer and its screenshot is not shown', () => {
+  assert.ok(HIDDEN_PROOF_OFFERS.size > 0);
+  for (const key of HIDDEN_PROOF_OFFERS) {
+    const [placeId, menuId] = key.split('::');
+    const place = dataset.places.find((p) => p.id === placeId);
+    assert.ok(place && place.prices[menuId], `unknown offer ${key}`);
+    const proof = getOfficialMenuProof(place, menuId, 'ko');
+    assert.equal(proof.imageFile, null, `screenshot still shown for ${key}`);
+    assert.ok(proof.priceUrl.startsWith('http'), `official link missing for ${key}`);
+  }
+});
+
+test('saved clinic bundle plans persist menu selections, visits, edits, removal, and undo restore', () => {
+  const store = new Map<string, string>();
+  const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => store.set(k, v),
+    removeItem: (k: string) => store.delete(k),
+    clear: () => store.clear()
+  };
+
+  try {
+    const s1 = saveClinicPlan('velyb-jamsil', ['rejuran-2cc', 'shrink-300'], 1);
+    assert.deepEqual(s1.ids, ['velyb-jamsil']);
+    assert.deepEqual(s1.plans['velyb-jamsil'].menuIds, ['rejuran-2cc', 'shrink-300']);
+    assert.equal(s1.plans['velyb-jamsil'].visits, 1);
+
+    assert.equal(
+      areSavedPlansEqual(['shrink-300', 'rejuran-2cc'], 1, s1.plans['velyb-jamsil'].menuIds, 1),
+      true
+    );
+    assert.equal(
+      areSavedPlansEqual(
+        ['shrink-300', 'rejuran-2cc', 'jaw-botox-50u'],
+        1,
+        s1.plans['velyb-jamsil'].menuIds,
+        1
+      ),
+      false
+    );
+
+    const s2 = saveClinicPlan('velyb-jamsil', ['rejuran-2cc', 'shrink-300', 'jaw-botox-50u'], 2);
+    assert.deepEqual(loadSavedClinicIds(), ['velyb-jamsil']);
+    assert.equal(loadSavedClinicPlans()['velyb-jamsil'].menuIds.length, 3);
+    assert.equal(s2.plans['velyb-jamsil'].visits, 2);
+
+    const t1 = toggleSavedClinicId('vands-hongdae', { menuIds: ['rejuran-2cc', 'shrink-300'], visits: 1 });
+    assert.equal(t1.saved, true);
+    assert.deepEqual(t1.plans['vands-hongdae'].menuIds, ['rejuran-2cc', 'shrink-300']);
+
+    const r1 = removeSavedClinic('velyb-jamsil');
+    assert.deepEqual(r1.ids, ['vands-hongdae']);
+    assert.equal(r1.plans['velyb-jamsil'], undefined);
+    assert.deepEqual(r1.previousPlan?.menuIds, ['rejuran-2cc', 'shrink-300', 'jaw-botox-50u']);
+    assert.equal(r1.previousPlan?.visits, 2);
+
+    const cleared = restoreSavedClinics([], {});
+    assert.deepEqual(cleared.ids, []);
+    assert.deepEqual(cleared.plans, {});
+    const restored = restoreSavedClinics(['velyb-jamsil', 'vands-hongdae'], {
+      'velyb-jamsil': r1.previousPlan!,
+      'vands-hongdae': t1.plans['vands-hongdae']
+    });
+    assert.deepEqual(restored.ids, ['velyb-jamsil', 'vands-hongdae']);
+    assert.equal(restored.plans['velyb-jamsil'].visits, 2);
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    } else {
+      (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
+    }
+  }
 });

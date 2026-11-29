@@ -992,7 +992,7 @@ export interface InquiryFormInput {
 }
 
 const TIME_LABELS: Record<InquiryFormInput['timeSlot'], { ko: string; ja: string }> = {
-  any: { ko: '시간 무관', ja: '時間帯おまかせ' },
+  any: { ko: '시간 상관없어요', ja: '時間はいつでも大丈夫です' },
   morning: { ko: '오전 (10:00~12:00)', ja: '午前（10:00〜12:00）' },
   afternoon: { ko: '오후 (13:00~17:00)', ja: '午後（13:00〜17:00）' },
   evening: { ko: '저녁 (17:00 이후)', ja: '夕方（17:00以降）' }
@@ -1003,8 +1003,8 @@ export function buildInquiryMessages(
   bundle: ClinicBundleSummary,
   form: InquiryFormInput
 ): OrderSheetOutput {
-  const dateKo = form.date || '(희망 날짜 미입력)';
-  const dateJa = form.date || '（希望日未入力）';
+  const dateKo = form.date || '(희망 날짜 선택)';
+  const dateJa = form.date || '（希望日を選択）';
   const timeKo = TIME_LABELS[form.timeSlot].ko;
   const timeJa = TIME_LABELS[form.timeSlot].ja;
   const nameKo = form.guestName.trim() || '(여권 영문명 입력)';
@@ -1014,36 +1014,40 @@ export function buildInquiryMessages(
   const menusJa = bundle.items.map((i) => `${i.menu.nameJa}${bundle.visits > 1 ? ` × ${bundle.visits}回` : ''}`).join('・') || '相談して決定';
 
   const langReqKo = place.japaneseSupport
-    ? '일본어 상담이 가능한 시간대로 배정 부탁드립니다.'
-    : '일본어 대응이 어려우시면 번역기나 간단한 영어로 상담 부탁드립니다.';
+    ? '가능하시면 일본어 상담되는 시간대로 잡아주시면 감사하겠습니다 :)'
+    : '제가 한국어가 서툴러서 번역 앱으로 대화하고 있어요. 짧은 한국어나 숫자로 답장해 주시면 정말 감사하겠습니다 :)';
   const langReqJa = place.japaneseSupport
-    ? '日本語対応が可能な時間帯でご案内いただけますと幸いです。'
-    : '日本語対応が難しい場合は、翻訳アプリや簡単な英語でのご対応をお願いいたします。';
+    ? 'できれば日本語で相談できる時間帯にしていただけるとうれしいです！'
+    : '韓国語が不慣れで翻訳アプリを使っています。短い韓国語や数字でお返事いただけると助かります！';
 
   const ko = [
-    `안녕하세요, ${place.nameKo} 예약 문의드립니다.`,
-    `일본에서 방문하는 ${form.firstVisit ? '첫 방문(초진)' : '재방문'} 고객입니다.`,
+    `안녕하세요! ${place.nameKo} 예약하고 싶어서 연락드렸어요.`,
+    form.firstVisit
+      ? '일본에서 여행 가는 길에 처음 방문할 예정이에요.'
+      : '전에 방문했었고 이번에 다시 예약하려고 해요.',
     '',
-    `• 성함(여권 영문): ${nameKo}`,
-    `• 희망 일시: ${dateKo} / ${timeKo}`,
-    `• 인원: ${people}명`,
-    `• 희망 시술: ${menusKo}`,
+    `이름(여권 영문): ${nameKo}`,
+    `희망 일시: ${dateKo} · ${timeKo}`,
+    `인원: ${people}명`,
+    `받고 싶은 시술: ${menusKo}`,
     '',
-    `${langReqKo}`,
-    '마취크림·전용 팁·부가세 포함 예상 금액도 함께 알려주시면 감사하겠습니다.'
+    '혹시 이 날짜에 예약 가능할까요? 마취크림·전용 팁·부가세까지 포함해서 대략 총 얼마 정도 나올지도 같이 알려주시면 감사해요!',
+    langReqKo
   ].join('\n');
 
   const ja = [
-    `こんにちは、${place.nameJa}への予約についてお問い合わせです。`,
-    `日本から伺う${form.firstVisit ? '初診' : '再診'}の患者です。`,
+    `こんにちは！${place.nameJa}を予約したくてご連絡しました。`,
+    form.firstVisit
+      ? '日本から旅行で伺う予定で、初診です。'
+      : '以前伺ったことがあり、再診で予約したいです。',
     '',
-    `・お名前（パスポート表記）：${nameJa}`,
-    `・ご希望日時：${dateJa} / ${timeJa}`,
-    `・人数：${people}名`,
-    `・希望施術：${menusJa}`,
+    `名前（パスポート英字）：${nameJa}`,
+    `希望日時：${dateJa}・${timeJa}`,
+    `人数：${people}名`,
+    `希望の施術：${menusJa}`,
     '',
-    `${langReqJa}`,
-    '麻酔クリーム・専用チップ・税金込みのおおよその総額もあわせて教えていただけますと幸いです。'
+    'こちらの日程で予約できますでしょうか？麻酔クリーム・専用チップ・税金込みで大体いくらくらいになるかも教えていただけるとうれしいです！',
+    langReqJa
   ].join('\n');
 
   return { ko, ja };
@@ -1153,6 +1157,39 @@ export function findNearbyClinics(
 }
 
 const SAVED_STORAGE_KEY = 'dopagaki_saved_clinics_v1';
+const SAVED_PLANS_STORAGE_KEY = 'dopagaki_saved_plans_v1';
+
+export interface SavedClinicPlan {
+  placeId: string;
+  menuIds: string[];
+  visits: number;
+  updatedAt: number;
+}
+
+function normalizeMenuIds(menuIds?: string[]): string[] {
+  if (!Array.isArray(menuIds)) return [];
+  return Array.from(
+    new Set(menuIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0))
+  );
+}
+
+function normalizeVisits(visits?: number): number {
+  if (typeof visits !== 'number' || !Number.isFinite(visits)) return 1;
+  return Math.max(1, Math.min(6, Math.round(visits)));
+}
+
+export function areSavedPlansEqual(
+  aMenuIds: string[],
+  aVisits: number,
+  bMenuIds: string[],
+  bVisits: number
+): boolean {
+  const normA = normalizeMenuIds(aMenuIds).sort();
+  const normB = normalizeMenuIds(bMenuIds).sort();
+  if (normalizeVisits(aVisits) !== normalizeVisits(bVisits)) return false;
+  if (normA.length !== normB.length) return false;
+  return normA.every((id, idx) => id === normB[idx]);
+}
 
 export function loadSavedClinicIds(): string[] {
   try {
@@ -1165,6 +1202,37 @@ export function loadSavedClinicIds(): string[] {
   }
 }
 
+export function loadSavedClinicPlans(): Record<string, SavedClinicPlan> {
+  try {
+    const raw = localStorage.getItem(SAVED_PLANS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, Partial<SavedClinicPlan>>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, SavedClinicPlan> = {};
+    for (const [placeId, entry] of Object.entries(parsed)) {
+      if (!placeId || !entry || typeof entry !== 'object') continue;
+      const menuIds = normalizeMenuIds(entry.menuIds);
+      const visits = normalizeVisits(entry.visits);
+      const updatedAt = typeof entry.updatedAt === 'number' ? entry.updatedAt : 0;
+      if (menuIds.length > 0 || visits > 1) {
+        out[placeId] = { placeId, menuIds, visits, updatedAt };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeSavedClinicPlans(plans: Record<string, SavedClinicPlan>): Record<string, SavedClinicPlan> {
+  try {
+    localStorage.setItem(SAVED_PLANS_STORAGE_KEY, JSON.stringify(plans));
+  } catch {
+    // ignore storage quota errors
+  }
+  return plans;
+}
+
 export function saveClinicIds(ids: string[]): string[] {
   const unique = Array.from(new Set(ids.filter((x): x is string => typeof x === 'string' && x.length > 0)));
   try {
@@ -1175,18 +1243,89 @@ export function saveClinicIds(ids: string[]): string[] {
   return unique;
 }
 
-export function toggleSavedClinicId(clinicId: string): { saved: boolean; ids: string[] } {
-  const current = new Set(loadSavedClinicIds());
-  let saved: boolean;
-  if (current.has(clinicId)) {
-    current.delete(clinicId);
-    saved = false;
+export function saveClinicPlan(
+  clinicId: string,
+  menuIds: string[],
+  visits = 1
+): { ids: string[]; plans: Record<string, SavedClinicPlan> } {
+  const currentIds = new Set(loadSavedClinicIds());
+  currentIds.add(clinicId);
+  const ids = saveClinicIds(Array.from(currentIds));
+  const plans = { ...loadSavedClinicPlans() };
+  const normMenus = normalizeMenuIds(menuIds);
+  const normVisits = normalizeVisits(visits);
+  if (normMenus.length > 0 || normVisits > 1) {
+    plans[clinicId] = {
+      placeId: clinicId,
+      menuIds: normMenus,
+      visits: normVisits,
+      updatedAt: Date.now()
+    };
   } else {
-    current.add(clinicId);
-    saved = true;
+    delete plans[clinicId];
   }
-  const ids = saveClinicIds(Array.from(current));
-  return { saved, ids };
+  writeSavedClinicPlans(plans);
+  return { ids, plans };
+}
+
+export function removeSavedClinic(
+  clinicId: string
+): { ids: string[]; plans: Record<string, SavedClinicPlan>; previousPlan?: SavedClinicPlan } {
+  const currentIds = new Set(loadSavedClinicIds());
+  currentIds.delete(clinicId);
+  const ids = saveClinicIds(Array.from(currentIds));
+  const plans = { ...loadSavedClinicPlans() };
+  const previousPlan = plans[clinicId];
+  delete plans[clinicId];
+  writeSavedClinicPlans(plans);
+  return { ids, plans, previousPlan };
+}
+
+export function restoreSavedClinics(
+  ids: string[],
+  plans: Record<string, SavedClinicPlan>
+): { ids: string[]; plans: Record<string, SavedClinicPlan> } {
+  const nextIds = saveClinicIds(ids);
+  const allowed = new Set(nextIds);
+  const filtered: Record<string, SavedClinicPlan> = {};
+  for (const [placeId, plan] of Object.entries(plans)) {
+    if (!allowed.has(placeId)) continue;
+    filtered[placeId] = {
+      placeId,
+      menuIds: normalizeMenuIds(plan.menuIds),
+      visits: normalizeVisits(plan.visits),
+      updatedAt: plan.updatedAt || Date.now()
+    };
+  }
+  writeSavedClinicPlans(filtered);
+  return { ids: nextIds, plans: filtered };
+}
+
+export function toggleSavedClinicId(
+  clinicId: string,
+  opts?: { menuIds?: string[]; visits?: number }
+): {
+  saved: boolean;
+  ids: string[];
+  plans: Record<string, SavedClinicPlan>;
+  previousPlan?: SavedClinicPlan;
+} {
+  const current = new Set(loadSavedClinicIds());
+  if (current.has(clinicId)) {
+    const removed = removeSavedClinic(clinicId);
+    return {
+      saved: false,
+      ids: removed.ids,
+      plans: removed.plans,
+      previousPlan: removed.previousPlan
+    };
+  }
+  const saved = saveClinicPlan(clinicId, opts?.menuIds ?? [], opts?.visits ?? 1);
+  return {
+    saved: true,
+    ids: saved.ids,
+    plans: saved.plans
+  };
 }
 
 export type RecommenderConcernId =
@@ -1764,4 +1903,78 @@ export function recommendTreatments(
     scheduleSafeAlternative,
     combo
   };
+}
+
+export interface MenuPickerLabel {
+  main: string;
+  alias?: string;
+}
+
+const MENU_PICKER_ALIASES: Record<
+  string,
+  {
+    jaMain: string;
+    jaAlias: string;
+    koMain: string;
+    koAlias: string;
+    badgeJa: string;
+    badgeKo: string;
+  }
+> = {
+  'shrink-300': {
+    jaMain: 'ハイフ 300',
+    jaAlias: '韓: シュリンク',
+    koMain: '슈링크 300샷',
+    koAlias: '일: 하이후',
+    badgeJa: '韓国名: シュリンク (ウルトラフォーマー)',
+    badgeKo: '일본명: 하이후 (ハイフ) · 울트라포머'
+  },
+  're2o-5cc': {
+    jaMain: 'ブナジュ',
+    jaAlias: '韓: リトゥオ',
+    koMain: '리투오',
+    koAlias: '일: 부나주',
+    badgeJa: '韓国名: リトゥオ (Re2O)',
+    badgeKo: '일본명: 부나주 (ブナジュ)'
+  },
+  'inmode-fx': {
+    jaMain: 'ミニFX',
+    jaAlias: '韓: インモードFX',
+    koMain: '인모드 FX',
+    koAlias: '일: 미니FX',
+    badgeJa: '韓国名: インモードFX (InMode)',
+    badgeKo: '일본명: 미니FX (ミニFX)'
+  },
+  lalapeel: {
+    jaMain: 'ララピール',
+    jaAlias: '日: ララドクター',
+    koMain: '라라필',
+    koAlias: '일: 라라닥터',
+    badgeJa: '日本別名: ララドクター',
+    badgeKo: '일본 표기: 라라필 · 라라닥터 (ララドクター)'
+  },
+  aquapeel: {
+    jaMain: 'アクアピール',
+    jaAlias: '日: ハイドラジェントル',
+    koMain: '아쿠아필',
+    koAlias: '일: 하이드라젠틀',
+    badgeJa: '日本機器名: ハイドラジェントル',
+    badgeKo: '일본명: 하이드라젠틀 (ハイドラジェントル)'
+  }
+};
+
+export function getMenuPickerLabel(menu: MenuItem, isJa: boolean): MenuPickerLabel {
+  const entry = MENU_PICKER_ALIASES[menu.id];
+  if (entry) {
+    return isJa
+      ? { main: entry.jaMain, alias: entry.jaAlias }
+      : { main: entry.koMain, alias: entry.koAlias };
+  }
+  return { main: isJa ? menu.shortJa : menu.shortKo };
+}
+
+export function getMenuAliasBadge(menuId: string, isJa: boolean): string | null {
+  const entry = MENU_PICKER_ALIASES[menuId];
+  if (!entry) return null;
+  return isJa ? entry.badgeJa : entry.badgeKo;
 }

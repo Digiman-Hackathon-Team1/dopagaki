@@ -39,6 +39,17 @@ def test_menu_ids_match_catalog() -> None:
     assert set(MenuId.__args__) == {m.id for m in get_catalog().menus}
 
 
+def test_default_shows_clinics_with_and_without_japanese_support() -> None:
+    """일본어 상담 여부로 거르지 않고 절약액 순으로 보여 주며, 카드로 구분한다(설계 문서 4.3·4.7, v1.6)."""
+    result = cards(call(menu_id="rejuran-2cc", limit=10))
+    japanese = cards(call(menu_id="rejuran-2cc", limit=10, japanese_only=True))
+
+    expected = rank_rows(get_catalog(), "rejuran-2cc")[:10]
+    assert [c.place_id for c in result] == [r.place.id for r in expected]
+    assert {c.japanese_support for c in result} == {True, False}
+    assert all(c.japanese_support for c in japanese)
+
+
 def test_default_returns_top3_by_savings_with_web_prices() -> None:
     result = cards(call(menu_id="rejuran-2cc"))
 
@@ -169,14 +180,65 @@ def test_unknown_origin_id_is_an_error_for_the_model() -> None:
 
     assert message.status == "error"
     assert "Unknown origin_id" in message.content
-    assert "resolve_location" in message.content
+    assert "location" in message.content
 
 
 def test_distance_sort_without_origin_is_an_error_for_the_model() -> None:
     message = call_in_graph(menu_id="shrink-300", sort="distance")
 
     assert message.status == "error"
-    assert "Call resolve_location" in message.content
+    assert "location" in message.content
+
+
+def test_location_input_resolves_place_and_returns_distances() -> None:
+    message = call(menu_id="shrink-300", location="홍대 숙소")
+    result = cards(message)
+
+    hongdae = get_locations().get("area:hongdae")
+    expected = rank_rows(get_catalog(), "shrink-300", origin=hongdae.point)[:3]
+    assert [c.place_id for c in result] == [r.place.id for r in expected]
+    assert [c.distance_meters for c in result] == [r.distance_meters for r in expected]
+    assert "found" in message.content
+    assert "area:hongdae" in message.content
+
+
+def test_location_input_found_is_in_artifact() -> None:
+    message = call(menu_id="shrink-300", location="홍대")
+
+    loc = message.artifact.get("location")
+    assert loc is not None
+    assert loc["location_id"] == "area:hongdae"
+    assert loc["query"] == "홍대"
+
+
+def test_location_input_unknown_searches_without_distances() -> None:
+    message = call(menu_id="shrink-300", location="이태원역")
+
+    result = cards(message)
+    assert all(c.distance_meters is None for c in result)
+    assert "unknown" in message.content
+    assert message.artifact.get("location") is None
+
+
+def test_location_input_ambiguous_searches_without_distances() -> None:
+    # 여러 역·지역에 걸리는 표현
+    message = call(menu_id="shrink-300", location="강남 명동")
+
+    result = cards(message)
+    assert result  # 거리 없이 결과는 나온다
+    assert all(c.distance_meters is None for c in result)
+    assert "names several places" in message.content
+
+
+def test_location_input_ignored_when_origin_id_given() -> None:
+    # origin_id가 있으면 location을 무시하고 origin_id를 쓴다
+    message = call(menu_id="shrink-300", origin_id="area:gangnam", location="홍대")
+
+    gangnam = get_locations().get("area:gangnam")
+    expected = rank_rows(get_catalog(), "shrink-300", origin=gangnam.point)[:3]
+    assert [c.distance_meters for c in cards(message)] == [
+        r.distance_meters for r in expected
+    ]
 
 
 def test_rating_sort_follows_web_rating() -> None:
@@ -256,3 +318,20 @@ def test_treatment_exclusion_with_unknown_clinic_has_no_zero_count() -> None:
     # 빠진 병원이 0곳인 사유는 내보내지 않고, 지점을 못 찾았다고 알린다.
     assert message.artifact["exclusions"] == []
     assert "No clinic in the data matches" in message.content
+
+
+def _line(message: ToolMessage, place_id: str) -> str:
+    return next(
+        line for line in message.content.splitlines() if f"card_id={place_id}:" in line
+    )
+
+
+def test_new_clinic_line_says_rating_is_being_collected() -> None:
+    # 신규 개원 지점은 평점 숫자 대신 개원일과 집계 중임을 쓴다(이슈 #101).
+    message = call(menu_id="rejuran-2cc", limit=10)
+
+    new = _line(message, "vands-balsan")
+    assert "new clinic opened 2026.11.25, rating still being collected" in new
+    assert "rating 3.7" not in new
+    other = next(c for c in cards(message) if c.place_id != "vands-balsan")
+    assert f"rating {other.rating}" in _line(message, other.place_id)

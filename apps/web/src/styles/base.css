@@ -19,6 +19,16 @@
     scroll-behavior: smooth;
   }
 
+  @media (min-width: 481px) {
+    html {
+      scrollbar-gutter: stable;
+    }
+
+    html:has(> body[data-scroll-locked]) {
+      scrollbar-gutter: auto;
+    }
+  }
+
   html[lang='ja'] {
     word-break: normal;
     overflow-wrap: anywhere;
