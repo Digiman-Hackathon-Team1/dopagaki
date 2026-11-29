@@ -41,6 +41,10 @@ def _sec(value: float | None) -> float | None:
 class TurnTimer(BaseCallbackHandler):
     """그래프 실행 설정의 callbacks에 넣어 한 턴의 시각을 모은다. 도구는 병렬로 돌 수 있어 잠근다."""
 
+    # 비동기 실행(ainvoke·astream)에서도 조각마다 스레드 풀로 넘기지 않고 그 자리에서 부른다. 하는 일이 가벼워
+    # 이벤트 루프를 막지 않고, 시각도 조각이 온 때와 어긋나지 않는다.
+    run_inline = True
+
     def __init__(self, clock: Callable[[], float] = time.perf_counter) -> None:
         self._clock = clock
         self._t0 = clock()
