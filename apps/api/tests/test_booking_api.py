@@ -87,6 +87,9 @@ def test_booking_flow_counts_commission_on_confirmed_only() -> None:
     assert listed.status_code == 200
     items = listed.json()["items"]
     assert [b["guestName"] for b in items] == ["YUKI TANAKA", "YUKI TANAKA"]
+    menu = get_catalog().menu(menu_id)
+    assert items[0]["menuNamesJa"] == [menu.short_ja]
+    assert items[0]["menuNamesKo"] == [menu.short_ko]
 
     confirmed = client.patch(
         f"/api/partner/{place_id}/bookings/{receipt['id']}",

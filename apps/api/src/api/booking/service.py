@@ -233,6 +233,7 @@ class BookingService:
                 PlaceRevenue(
                     place_id=pid,
                     place_name_ko=self._place_name(pid)[0],
+                    place_name_ja=self._place_name(pid)[1],
                     bookings=v["bookings"],
                     confirmed=v["confirmed"],
                     gross_krw=v["gross"],
@@ -266,11 +267,12 @@ class BookingService:
             return place_id, place_id
         return place.name_ko, place.name_ja
 
-    def _menu_name(self, menu_id: str) -> str:
+    def _menu_name(self, menu_id: str) -> tuple[str, str]:
         try:
-            return self.catalog.menu(menu_id).short_ko
+            menu = self.catalog.menu(menu_id)
         except KeyError:
-            return menu_id
+            return menu_id, menu_id
+        return menu.short_ko, menu.short_ja
 
     def _to_model(self, r: BookingRow) -> Booking:
         name_ko, name_ja = self._place_name(r.place_id)
@@ -284,7 +286,8 @@ class BookingService:
             place_name_ko=name_ko,
             place_name_ja=name_ja,
             menu_ids=menu_ids,
-            menu_names_ko=[self._menu_name(m) for m in menu_ids],
+            menu_names_ko=[self._menu_name(m)[0] for m in menu_ids],
+            menu_names_ja=[self._menu_name(m)[1] for m in menu_ids],
             guest_name=r.guest_name,
             contact=r.contact,
             visit_date=r.visit_date,
@@ -305,8 +308,13 @@ def _booking_sessions() -> sessionmaker[Session]:
     return session_factory(engine)
 
 
+_MIGRATE_LOCK = threading.Lock()
+
+
 def get_booking_sessions() -> sessionmaker[Session]:
-    return _booking_sessions()
+    # 첫 요청 여러 개가 동시에 마이그레이션을 돌리면 SQLite에서 표만 만들어지고 버전이 안 남는다.
+    with _MIGRATE_LOCK:
+        return _booking_sessions()
 
 
 def get_booking_service(

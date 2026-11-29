@@ -15231,3 +15231,35 @@ html[lang="ko"] .ti-qna-answer {
   color: var(--color-error);
   font-weight: 700;
 }
+
+.bo-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bo-lang {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-paper);
+}
+
+.bo-lang-btn {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bo-lang-btn.is-on {
+  background: var(--color-select);
+  color: var(--color-on-select);
+}

@@ -37,6 +37,7 @@ class Booking(ApiModel):
     place_name_ja: str
     menu_ids: list[str]
     menu_names_ko: list[str]
+    menu_names_ja: list[str]
     guest_name: str
     contact: str
     visit_date: date
@@ -67,6 +68,7 @@ class UpdateBookingStatusRequest(ApiModel):
 class PlaceRevenue(ApiModel):
     place_id: str
     place_name_ko: str
+    place_name_ja: str
     bookings: int
     confirmed: int
     gross_krw: int
