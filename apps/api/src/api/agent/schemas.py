@@ -38,7 +38,7 @@ class CardReason(BaseModel):
 
     card_id: str = Field(description="도구 결과에 있는 card_id를 그대로 쓴다")
     reason: str = Field(
-        description="이 병원을 권하는 이유 한 줄. 예: 가장 싸고 일본어 상담이 가능해요"
+        description="30자 이내 짧은 추천 포인트 한 줄. 예: 강남 최저가 · 일본어 OK"
     )
 
 
@@ -98,12 +98,17 @@ class AgentReply(BaseModel):
     """Claude가 한 턴의 마지막에 돌려주는 응답 칸."""
 
     condition_summary: str = Field(
-        description="이해한 조건 한 줄. 파악한 조건이 없으면 빈 문자열"
+        description="핵심 조건 35자 이내 짧은 한 줄 (예: 강남 · 리쥬란 2cc · 최저가순). 없으면 빈 문자열"
     )
-    answer: str = Field(description="답변 본문. 표와 목록을 쓸 수 있다")
+    answer: str = Field(
+        description=(
+            "답변 본문. 카드가 있을 때는 1~2문장 핵심 요약(필요 시 짧은 질문 1문장 추가)으로 간결하게 쓰고, "
+            "비교 질문은 짧은 표와 목록을 쓸 수 있다"
+        )
+    )
     card_reasons: list[CardReason] = Field(
         description=(
-            "이번 턴 도구 결과의 카드마다 추천 이유 한 줄. card_id는 도구 결과에 있는 것만 쓴다. "
+            "이번 턴 도구 결과의 카드마다 30자 이내 짧은 추천 포인트 한 줄. card_id는 도구 결과에 있는 것만 쓴다. "
             "카드 금액은 앱이 도구 결과로 채우므로 여기에 쓰지 않는다. 카드가 없으면 빈 배열"
         )
     )
@@ -115,12 +120,12 @@ class AgentReply(BaseModel):
     )
     suggestions: list[str] = Field(
         description=(
-            "사용자가 이어서 보낼 만한 문장 3개. 사용자 말투로 쓴다. 예: 가까운 곳 순으로 보여 줘. "
-            "사용자에게 묻는 질문이 아니다"
+            "사용자가 이어서 눌러 보낼 16자 이내 짧은 칩 문구 2~3개. 사용자 말투로 쓴다. "
+            "예: 가까운 곳 보기, 예약 방법. 사용자에게 묻는 질문이 아니다"
         )
     )
     cautions: list[str] = Field(
-        description="모르는 조건, 약한 근거 같은 주의사항. 없으면 빈 배열"
+        description="꼭 확인해야 할 주의사항 1~2줄(각 45자 이내). 급한 내용이 없으면 빈 배열"
     )
     safety_stop: bool = Field(
         description=(
