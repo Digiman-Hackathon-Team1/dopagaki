@@ -10,6 +10,7 @@ LLM 오류·시간 초과, 한 턴 단계 한도, 사용자별·전체 하루 �
 대화 기억 관리). 이 규칙은 `/chat`과 `/chat/stream`이 함께 쓰는 시작 처리(`_begin`)에 있다.
 """
 
+import json
 import logging
 import re
 import threading
@@ -61,6 +62,7 @@ from api.agent.schemas import (
     UserProfileResponse,
 )
 from api.agent.threads import ThreadStore, get_thread_store, thread_key
+from api.agent.timing import TIMING_LOG, TurnTimer
 from api.agent.tools import TOOLS
 from api.domain.locations import get_locations
 from api.domain.profile import ProfileStore
@@ -338,6 +340,8 @@ class _Turn:
     early: ChatResponse | None
     # 잠금을 잡은 대화 목록. 잡았으면 _end에서 같은 목록에 푼다. 못 잡았으면 None.
     conversations: Conversations | None
+    # 이번 턴의 LLM 호출·도구 실행 시각. config의 callbacks에도 들어 있다(설계 문서 6장 관측).
+    timer: TurnTimer
 
 
 class ChatService:
@@ -384,6 +388,7 @@ class ChatService:
             return response
         finally:
             self._end(turn, body, response)
+            _log_timing(turn.timer, "chat", response)
 
     def stream(self, body: ChatRequest) -> Iterator[ChatStreamEvent]:
         gen = self._stream(body)
@@ -400,9 +405,9 @@ class ChatService:
         start는 대화 잠금을 기다리기 전에 보낸다. 잠금은 done을 보낸 뒤 풀고, 연결이 끊기면 요청이 끝날 때
         `close`가 스트림을 닫아 푼다.
         """
-        thread_id, key, config = self._open(body)
+        thread_id, key, config, timer = self._open(body)
         yield ChatStreamStart(type="start", thread_id=thread_id)
-        turn = self._begin(thread_id, key, config, body)
+        turn = self._begin(thread_id, key, config, timer, body)
         sent: ChatResponse | None = None
         try:
             # 연결이 끊겨 이 generator가 닫히면 안쪽 스트림(그래프 실행)도 바로 닫는다(yield from과 같게).
@@ -413,6 +418,7 @@ class ChatService:
                     yield event
         finally:
             self._end(turn, body, sent)
+            _log_timing(turn.timer, "stream", sent)
 
     def _stream_turn(self, turn: _Turn, body: ChatRequest) -> Iterator[ChatStreamEvent]:
         if turn.early is not None:
@@ -431,6 +437,7 @@ class ChatService:
                 for stage in progress.feed(chunk):
                     yield ChatStreamProgress(type="progress", stage=stage)
                 if text := answers.feed(chunk):
+                    turn.timer.mark_first_delta()
                     yield ChatStreamDelta(type="delta", text=text)
             state = self._agent.get_state(turn.config).values
         except Exception:
@@ -444,8 +451,9 @@ class ChatService:
             type="done", response=self._respond(state, turn.thread_id, turn.lang)
         )
 
-    def _open(self, body: ChatRequest) -> tuple[UUID, str, dict]:
-        """대화 ID, 대화 기억 키, 그래프 설정을 정한다."""
+    def _open(self, body: ChatRequest) -> tuple[UUID, str, dict, TurnTimer]:
+        """대화 ID, 대화 기억 키, 그래프 설정, 턴 시간 기록을 정한다. 턴 시간은 여기서부터 잰다."""
+        timer = TurnTimer()
         thread_id = body.thread_id or uuid4()
         # 다른 사용자의 대화 ID로 대화를 이어 읽지 못하도록 사용자 ID와 묶어 저장한다.
         key = thread_key(body.user_id, thread_id)
@@ -454,11 +462,17 @@ class ChatService:
             "configurable": {"thread_id": key, "user_id": str(body.user_id)},
             # 단계 한도는 그래프가 먼저 멈춘다. 이 값은 그보다 넉넉한 안전장치다(노드 4개 + 단계마다 2개).
             "recursion_limit": self._settings.agent_max_steps * 2 + 10,
+            "callbacks": [timer],
         }
-        return thread_id, key, config
+        return thread_id, key, config, timer
 
     def _begin(
-        self, thread_id: UUID, key: str, config: dict, body: ChatRequest
+        self,
+        thread_id: UUID,
+        key: str,
+        config: dict,
+        timer: TurnTimer,
+        body: ChatRequest,
     ) -> _Turn:
         """대화 잠금을 잡고, 그래프 없이 끝낼 턴(대기 초과·턴 상한·데모·키 없음·하루 한도)을 가린다.
 
@@ -476,6 +490,7 @@ class ChatService:
                 lang=lang,
                 early=fallback_response(thread_id, lang, "busy"),
                 conversations=None,
+                timer=timer,
             )
         try:
             lang = self._turn_lang(config, body)
@@ -491,6 +506,7 @@ class ChatService:
             lang=lang,
             early=early,
             conversations=registry,
+            timer=timer,
         )
 
     def _turn_lang(self, config: dict, body: ChatRequest) -> Lang:
@@ -647,6 +663,25 @@ class ChatService:
             return None
         logger.info("데모 대본 %s의 녹화 응답으로 답한다", script.id)
         return response
+
+
+def _log_timing(timer: TurnTimer, mode: str, response: ChatResponse | None) -> None:
+    """턴별 도구 호출과 소요 시간을 구조화 로그로 남긴다(설계 문서 6장 관측, #116).
+
+    로그 레코드의 `turn_timing`에 같은 값을 담아, 측정 스크립트가 문장을 다시 읽지 않고 쓴다.
+    기록에 실패해도 응답에는 영향을 주지 않는다.
+    """
+    try:
+        fallback = response.fallback if response is not None else "no_response"
+        record = timer.record(mode=mode, fallback=fallback)
+        logger.info(
+            "%s %s",
+            TIMING_LOG,
+            json.dumps(record, ensure_ascii=False),
+            extra={"turn_timing": record},
+        )
+    except Exception:
+        logger.exception("턴 시간을 기록하지 못했다")
 
 
 # 문장이나 줄이 끝나는 곳. 금액 검사는 문장·줄 단위라 여기까지만 보낸다.
