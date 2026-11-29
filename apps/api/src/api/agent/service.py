@@ -738,36 +738,62 @@ class _AnswerStream:
     응답 칸은 구조화 출력(JSON)이라 조각을 모아 부분 JSON으로 읽는다(langchain-core
     `parse_partial_json`). 도구를 부르는 단계의 메시지에는 answer가 없어 아무것도 내지 않는다.
     빈 응답 재요청처럼 같은 턴에 메시지가 새로 시작되면 처음부터 다시 모은다.
+
+    조각마다 모은 글 전체를 다시 읽으면 답이 길수록 느려진다(조각 수 × 글 길이). 그래서 보낼 글이 바뀔 수 있는
+    조각에서만 다시 읽는다.
+    - 문장·줄 끝(`_SEGMENT_END`)이나 칸 경계(따옴표, 괄호, 쉼표)가 될 글자가 든 조각, 바로 앞 조각이 그런 글자로 끝난 조각
+      (". " 의 공백, JSON 줄바꿈 `\\n`의 n처럼 끝이 다음 조각에서 정해지는 경우), 아직 끝나지 않은 `\\u` 이스케이프.
+    - 금액 대조는 보낼 수 있는 끝이 늘었을 때만 한다.
+    - answer가 끝나 다 보냈으면 그 메시지의 나머지 칸은 읽지 않는다.
     """
+
+    # 이 글자가 없으면 문장·줄 끝도, answer 다음 칸의 시작(따옴표, 값의 괄호·쉼표)도 생기지 않는다.
+    _TRIGGERS = frozenset('\\"\n。！？!?.[]{}:,')
 
     def __init__(self, known: Callable[[], set]) -> None:
         self._known = known
         self._message_id: str | None = None
         self._raw = ""
         self._sent = ""
+        self._screened_to = 0
+        self._done = False
         self._amounts: set | None = None
 
     def feed(self, chunk: AIMessageChunk) -> str:
         if chunk.id != self._message_id:
             self._message_id, self._raw = chunk.id, ""
-        if chunk.tool_call_chunks or not chunk.text:
+            self._screened_to, self._done = 0, False
+        if chunk.tool_call_chunks or not chunk.text or self._done:
             return ""
+        before = self._raw
         self._raw += chunk.text
+        if not (
+            self._TRIGGERS.intersection(chunk.text)
+            or (before and before[-1] in self._TRIGGERS)
+            or "\\" in before[-6:]
+        ):
+            return ""
         parsed = parse_partial_json(self._raw)
         answer = parsed.get("answer") if isinstance(parsed, dict) else None
         if not isinstance(answer, str):
             return ""
-        if parsed.keys() & _AFTER_ANSWER:
+        finished = bool(parsed.keys() & _AFTER_ANSWER)
+        if finished:
             # 다음 칸이 시작됐으면 답변이 끝난 것이라 끝까지 보낸다.
-            ends = [len(answer)]
+            end = len(answer)
         else:
             ends = [m.end() for m in _SEGMENT_END.finditer(answer)]
-        if not ends:
+            if not ends:
+                return ""
+            end = ends[-1]
+        if end == self._screened_to and not finished:
             return ""
+        self._screened_to = end
+        self._done = finished
         if self._amounts is None:
             # 마지막 LLM 단계에서 처음 한 번 읽는다. 그때는 이번 턴 도구 결과가 모두 기록돼 있다.
             self._amounts = self._known()
-        screened, _ = drop_unknown_amounts(answer[: ends[-1]], self._amounts)
+        screened, _ = drop_unknown_amounts(answer[:end], self._amounts)
         if not screened.startswith(self._sent):
             # 앞서 보낸 글과 이어지지 않으면 더 보내지 않는다. done의 answer가 최종이다.
             return ""
