@@ -428,40 +428,50 @@ def summarize_roundtrips(rows: list[dict]) -> dict:
 
 
 def turn_phases(turn: dict) -> dict | None:
-    """턴 하나를 구간으로 나눈다(이슈 #116). 서버 로그가 없거나 LLM 호출이 없으면 None.
+    """턴 하나를 구간으로 나눈다(이슈 #116). 답을 쓰고 끝난 턴이 아니면 None.
 
-    시각은 모두 서버 로그 기준이다. 마지막 호출은 시작 순서로 마지막인(답을 쓴) 호출이다.
+    시각은 모두 서버 로그 기준이다. 마지막 호출은 시작 순서로 마지막인(답을 쓴) 호출이다. 시세표 안내로 끝난
+    턴, 마지막 호출이 도구를 부른 턴(단계 한도·시간 상한으로 멈춤), 서버 로그가 없는 턴은 나누지 않는다.
     - before_llm: 요청을 받아 첫 LLM 호출을 보내기까지
-    - middle_llm: 도구를 고르는 호출들의 시간 합
+    - middle_llm: 도구를 고르는 호출들의 시간 합. 실패한 호출과 빈 응답이라 다시 보낸 호출은 넣지 않는다
     - tools: 도구 실행 시간 합
-    - last_wait: 마지막 호출을 보내고 첫 조각이 오기까지
+    - between: 마지막 호출 전까지 위 셋에 들지 않는 시간(노드 사이 처리, 재요청한 호출 등)
+    - last_wait: 마지막 호출을 보내고 내용 있는 첫 조각이 오기까지(입력 처리·대기)
     - last_thinking: 첫 조각부터 첫 글 조각까지(thinking). thinking이 없으면 0에 가깝다
     - last_preamble: 첫 글 조각부터 answer 칸이 시작되기까지(응답 칸 JSON에서 answer 앞의 칸)
     - sentence_wait: answer 시작부터 화면 첫 글자(delta)까지. 금액 검사 때문에 문장이 끝나길 기다린다
-    - after_text: 첫 글자부터 done까지. 답변을 다 쓰고 카드가 나올 때까지 더 기다리는 시간
-    값을 잴 수 없는 구간(도구만 부르고 끝난 턴, delta 없는 턴)은 None이다.
+    - after_text: 첫 글자부터 done을 보내기까지. 답변을 다 쓰고 카드가 나올 때까지 더 기다리는 시간
+    값을 잴 수 없는 구간(delta 없는 턴 등)은 None이다. last_reasoning은 사용량에 thinking 토큰이 없으면 None이다.
     """
     server = turn.get("server")
-    calls = [c for c in (server or {}).get("llm", []) if "error" not in c]
-    if not calls:
+    if not server or server.get("fallback") is not None:
+        return None
+    calls = [c for c in server.get("llm", []) if "error" not in c]
+    if not calls or calls[-1].get("tools"):
         return None
     last = calls[-1]
+    middle = [c for c in calls[:-1] if c.get("tools")]
 
     def gap(a: float | None, b: float | None) -> float | None:
         return None if a is None or b is None else b - a
 
     first_delta = server.get("first_delta_s")
+    done = server.get("done_s") or server.get("total_s")
+    before_llm = calls[0]["start"]
+    middle_llm = sum(c["end"] - c["start"] for c in middle)
+    tools = sum(t["end"] - t["start"] for t in server.get("tools", []))
     return {
-        "before_llm": calls[0]["start"],
-        "middle_llm": sum(c["end"] - c["start"] for c in calls[:-1]),
-        "tools": sum(t["end"] - t["start"] for t in server.get("tools", [])),
+        "before_llm": before_llm,
+        "middle_llm": middle_llm,
+        "tools": tools,
+        "between": last["start"] - before_llm - middle_llm - tools,
         "last_llm": last["end"] - last["start"],
         "last_wait": gap(last["start"], last.get("first")),
         "last_thinking": gap(last.get("first"), last.get("text")),
         "last_preamble": gap(last.get("text"), last.get("answer")),
         "sentence_wait": gap(last.get("answer"), first_delta),
-        "after_text": gap(first_delta, server.get("total_s")),
-        "last_reasoning": last.get("reasoning") or 0,
+        "after_text": gap(first_delta, done),
+        "last_reasoning": last.get("reasoning"),
     }
 
 
@@ -469,6 +479,7 @@ PHASES = (
     ("before_llm", "첫 호출 전"),
     ("middle_llm", "도구 고르는 호출(합)"),
     ("tools", "도구 실행(합)"),
+    ("between", "노드 사이"),
     ("last_wait", "마지막 호출 첫 조각까지"),
     ("last_thinking", "thinking"),
     ("last_preamble", "answer 앞 칸"),
@@ -485,7 +496,8 @@ def summarize_phases(rows: list[dict]) -> dict:
     def median(values: list[float]) -> float | None:
         return statistics.median(values) if values else None
 
-    thinking = [t["ttft_s"] for t, p in phases if p["last_reasoning"] > 0]
+    # thinking 토큰 수를 모르는 턴(None)은 어느 쪽에도 넣지 않는다.
+    thinking = [t["ttft_s"] for t, p in phases if (p["last_reasoning"] or 0) > 0]
     plain = [t["ttft_s"] for t, p in phases if p["last_reasoning"] == 0]
     return {
         "turns": len(turns),
@@ -495,6 +507,7 @@ def summarize_phases(rows: list[dict]) -> dict:
             for key, _ in PHASES
         },
         "last_thinking_turns": len(thinking),
+        "reasoning_unknown": sum(p["last_reasoning"] is None for _, p in phases),
         "ttft_thinking": median(thinking),
         "ttft_plain": median(plain),
     }

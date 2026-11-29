@@ -268,7 +268,14 @@ def test_turn_phases_split_the_answer_call() -> None:
     turn = _timed_turn(
         6.5,
         [
-            {"start": 0.1, "first": 1.0, "text": None, "answer": None, "end": 2.0},
+            {
+                "start": 0.1,
+                "first": 1.0,
+                "text": None,
+                "answer": None,
+                "end": 2.0,
+                "tools": ["plan_trip"],
+            },
             {
                 "start": 2.1,
                 "first": 3.0,
@@ -287,6 +294,8 @@ def test_turn_phases_split_the_answer_call() -> None:
     assert p["before_llm"] == pytest.approx(0.1)
     assert p["middle_llm"] == pytest.approx(1.9)
     assert p["tools"] == pytest.approx(0.05)
+    # 2.1(마지막 호출 시작) - 0.1 - 1.9 - 0.05
+    assert p["between"] == pytest.approx(0.05)
     assert p["last_wait"] == pytest.approx(0.9)
     assert p["last_thinking"] == pytest.approx(2.0)
     assert p["last_preamble"] == pytest.approx(0.5)
@@ -298,16 +307,24 @@ def test_turn_phases_split_the_answer_call() -> None:
 def test_turn_phases_skip_failed_calls_and_missing_logs() -> None:
     failed = {"start": 0.0, "end": 1.0, "error": "TimeoutError"}
     answer = {"start": 1.0, "first": 1.5, "text": 1.5, "answer": 2.0, "end": 3.0}
-    turn = _timed_turn(2.5, [failed, answer], [], 2.5)
+    empty = {"start": 0.0, "first": 0.5, "text": None, "answer": None, "end": 1.0}
+    turn = _timed_turn(2.5, [failed, empty, answer], [], 2.5)
 
     p = turn_phases(turn)
 
-    # 실패한 호출은 도구 고르는 호출로 세지 않는다.
+    # 실패한 호출과 빈 응답이라 다시 보낸 호출은 도구 고르는 호출로 세지 않고 노드 사이에 들어간다.
     assert p["middle_llm"] == 0
+    assert p["between"] == pytest.approx(1.0)
     assert p["last_thinking"] == 0
     assert turn_phases(_turn(1.0, 2.0)) is None
     # delta 없는 턴(질문 묶음만 보냄)은 문장 대기를 잴 수 없다.
     assert turn_phases(_timed_turn(3.0, [answer], [], None))["sentence_wait"] is None
+    # 시세표 안내로 끝난 턴과, 도구를 부른 채 멈춘 턴(단계 한도 등)은 나누지 않는다.
+    fallback = _timed_turn(3.0, [answer], [], 2.5)
+    fallback["server"]["fallback"] = "error"
+    assert turn_phases(fallback) is None
+    stuck = {**answer, "tools": ["search_clinics"]}
+    assert turn_phases(_timed_turn(3.0, [stuck], [], None)) is None
 
 
 def test_summarize_phases_splits_ttft_by_thinking() -> None:
@@ -332,5 +349,10 @@ def test_summarize_phases_splits_ttft_by_thinking() -> None:
     assert s["timed"] == 3
     assert s["last_thinking_turns"] == 1
     assert s["ttft_thinking"] == 10.0
+    assert s["ttft_plain"] == 4.5
+    # thinking 토큰 수를 모르는 턴은 어느 쪽에도 넣지 않는다.
+    unknown = _timed_turn(20.0, [{**answer(0), "reasoning": None}], [], 19.0)
+    s = summarize_phases([*rows, unknown])
+    assert s["reasoning_unknown"] == 1
     assert s["ttft_plain"] == 4.5
     assert s["last_thinking"] == 0.0
