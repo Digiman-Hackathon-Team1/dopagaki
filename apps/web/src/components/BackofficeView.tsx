@@ -23,7 +23,7 @@ const SLOT_LABEL: Record<Booking['timeSlot'], string> = {
 const KEY_STORE = 'dopa-backoffice-key';
 const SOUND_STORE = 'dopa-backoffice-sound';
 
-// 새 예약 알림음: 사인파 두 음(E5 → B5)을 작게, 천천히 사라지게 낸다. 브라우저 정책상 사용자가 한 번 누른 뒤에만 소리가 난다.
+// 새 예약 알림음: 사인파 두 음(E5 → B5)을 바쁜 접수대에서도 들리게, 천천히 사라지게 낸다. 브라우저 정책상 사용자가 한 번 누른 뒤에만 소리가 난다.
 let audio: AudioContext | null = null;
 
 function unlockAudio() {
@@ -42,7 +42,7 @@ function playChime() {
     osc.type = 'sine';
     osc.frequency.value = freq;
     gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(0.07, start + 0.03);
+    gain.gain.linearRampToValueAtTime(0.2, start + 0.03);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + 1.4);
     osc.connect(gain).connect(ctx.destination);
     osc.start(start);
