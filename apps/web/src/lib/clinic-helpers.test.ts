@@ -12,6 +12,7 @@ import {
   TREATMENT_DOWNTIME,
   TREATMENT_EFFECTS,
   areSavedPlansEqual,
+  buildAsideRejuranQrUrl,
   buildClinicUrl,
   buildInquiryMessages,
   buildOrderSheetMessages,
@@ -1405,4 +1406,31 @@ test('saved clinic bundle plans persist menu selections, visits, edits, removal,
       (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
     }
   }
+});
+
+test('buildAsideRejuranQrUrl always resolves to the Ranking Rejuran 2cc URL regardless of base path or language', () => {
+  assert.equal(
+    buildAsideRejuranQrUrl('https://web-production-841b18da.up.railway.app', '/', 'ko'),
+    'https://web-production-841b18da.up.railway.app/?lang=ko&menu=rejuran-2cc'
+  );
+  assert.equal(
+    buildAsideRejuranQrUrl('https://web-production-841b18da.up.railway.app', '/', 'ja'),
+    'https://web-production-841b18da.up.railway.app/?lang=ja&menu=rejuran-2cc'
+  );
+  assert.equal(
+    buildAsideRejuranQrUrl(
+      'https://darkhos.github.io',
+      detectAppBasePath('/dopagaki/clinic/vands-gangnam/'),
+      'ja'
+    ),
+    'https://darkhos.github.io/dopagaki/?lang=ja&menu=rejuran-2cc'
+  );
+  assert.equal(
+    buildAsideRejuranQrUrl(
+      'https://web-production-841b18da.up.railway.app',
+      detectAppBasePath('/clinic/vands-gangnam/'),
+      'ko'
+    ),
+    'https://web-production-841b18da.up.railway.app/?lang=ko&menu=rejuran-2cc'
+  );
 });
