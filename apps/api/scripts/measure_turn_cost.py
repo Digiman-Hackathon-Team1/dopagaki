@@ -2,6 +2,9 @@
 
 실행(`apps/api`에서):
 - 측정: `uv run python scripts/measure_turn_cost.py run --label before --out <결과.jsonl> [--reps 5] [--yes]`
+- 설정 비교: `run --variant haiku-medium=claude-haiku-5-5:medium --variant haiku-low=claude-haiku-5-5:low ...`.
+  설정마다 그래프를 만들고, 같은 반복·시나리오를 설정별로 번갈아 보낸다(순서도 번갈아 A·B, B·A). 서비스 속도가
+  시간대마다 달라지므로 예전에 잰 숫자와 비교하지 않고 같은 실행 안에서 비교한다(이슈 #125). 라벨은 설정 이름이다.
 - 요약: `uv run python scripts/measure_turn_cost.py summary <전.jsonl> <후.jsonl>`
 
 - 대본은 `scripts/eval_scenarios.py`의 시나리오를 쓴다. 기본은 2턴짜리 s1·s2·s3·s5다. 2턴째 첫 호출과
@@ -28,15 +31,17 @@ import subprocess
 import sys
 import time
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, get_args
 from uuid import uuid4
 
 from eval_scenarios import SCENARIOS, Scenario, grade_turn
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage
 
-from api.agent.config import get_settings
+from api.agent.config import Effort, get_settings
 from api.agent.service import get_agent
 from api.main import app
 
@@ -49,6 +54,13 @@ OUTPUT_PER_MTOK = 0.50
 CACHE_WRITE_5M = 1.25
 CACHE_WRITE_1H = 2.0
 CACHE_READ = 0.1
+
+# 모델별 (입력, 출력, 캐시 읽기) 단가(USD, 100만 토큰당). 캐시 쓰기는 입력 단가 × CACHE_WRITE_*.
+# Sonnet 5.5는 캐시 읽기가 $0.10이다(입력의 0.05배). 표에 없는 모델은 Haiku 단가로 셈하고 경고한다.
+PRICES: dict[str, tuple[float, float, float]] = {
+    "claude-haiku-5-5": (INPUT_PER_MTOK, OUTPUT_PER_MTOK, INPUT_PER_MTOK * CACHE_READ),
+    "claude-sonnet-5-5": (2.00, 10.00, 0.10),
+}
 
 # --yes 없이 보여 주는 예상 비용의 가정(추정). 도구 정의·시스템 프롬프트 약 10K 토큰 + 대화 기록 약 3K 토큰,
 # 턴당 LLM 호출 2.5번, 호출당 출력 0.8K 토큰. 캐싱을 넣기 전 값이라 넣은 뒤에는 이보다 적게 든다.
@@ -125,19 +137,25 @@ def split_usage(usage: dict) -> dict[str, int]:
     }
 
 
-def input_cost(call: dict) -> float:
-    """호출 하나의 입력 비용(USD)."""
-    weighted = (
-        call["uncached"]
-        + call["cache_write_5m"] * CACHE_WRITE_5M
-        + call["cache_write_1h"] * CACHE_WRITE_1H
-        + call["cache_read"] * CACHE_READ
+def _prices(call: dict) -> tuple[float, float, float]:
+    # 앞 버전 기록에는 model이 없다. 그때는 Haiku로 잰 것이다.
+    return PRICES.get(
+        call.get("model") or "claude-haiku-5-5", PRICES["claude-haiku-5-5"]
     )
-    return weighted * INPUT_PER_MTOK / 1_000_000
+
+
+def input_cost(call: dict) -> float:
+    """호출 하나의 입력 비용(USD). 호출 기록의 model 단가로 셈한다."""
+    base, _, read = _prices(call)
+    writes = (
+        call["cache_write_5m"] * CACHE_WRITE_5M
+        + call["cache_write_1h"] * CACHE_WRITE_1H
+    )
+    return ((call["uncached"] + writes) * base + call["cache_read"] * read) / 1_000_000
 
 
 def output_cost(call: dict) -> float:
-    return call["output"] * OUTPUT_PER_MTOK / 1_000_000
+    return call["output"] * _prices(call)[1] / 1_000_000
 
 
 def p90(values: list[float]) -> float:
@@ -168,6 +186,7 @@ def _run_scenario(
     rep: int,
     log: _GraphLogCounter,
     timing: _TimingCapture | None = None,
+    model: str | None = None,
 ) -> list[dict]:
     rows: list[dict] = []
     user_id = str(uuid4())
@@ -201,6 +220,8 @@ def _run_scenario(
         ai = _this_turn_ai(messages)
         grade = grade_turn(turn, body, messages)
         key = {"label": label, "rep": rep, "scenario": scenario.id, "turn": turn_no}
+        if model is not None:
+            key["model"] = model
         record = timing.last() if timing is not None else None
         llm_t = record["llm"] if record is not None else None
         # 재요청·실패가 없으면 로그의 호출과 기록에 남은 응답이 같은 순서로 하나씩 맞는다.
@@ -268,14 +289,68 @@ def _commit() -> str:
     return out.stdout.strip() + ("+dirty" if dirty.stdout.strip() else "")
 
 
+@dataclass(frozen=True)
+class Variant:
+    """비교할 설정 하나. 라벨은 기록과 요약표에 쓴다."""
+
+    label: str
+    model: str
+    effort: str
+
+
+def parse_variant(text: str) -> Variant:
+    """`이름=모델:effort`. 예: `sonnet-low=claude-sonnet-5-5:low`."""
+    label, sep, rest = text.partition("=")
+    model, sep2, effort = rest.partition(":")
+    if not (sep and sep2 and label and model and effort):
+        raise argparse.ArgumentTypeError(
+            f"--variant는 이름=모델:effort 형식이다: {text!r}"
+        )
+    if effort not in get_args(Effort):
+        raise argparse.ArgumentTypeError(f"없는 effort: {effort!r}")
+    return Variant(label, model, effort)
+
+
+def interleaved(
+    reps: int, scenarios: list[Scenario], variants: list[Variant]
+) -> list[tuple[int, Scenario, Variant]]:
+    """반복 → 시나리오 → 설정 순서. 시나리오마다 설정 순서를 뒤집어 앞뒤 차이가 한쪽에 몰리지 않게 한다."""
+    order: list[tuple[int, Scenario, Variant]] = []
+    step = 0
+    for rep in range(1, reps + 1):
+        for scenario in scenarios:
+            group = variants if step % 2 == 0 else list(reversed(variants))
+            order.extend((rep, scenario, v) for v in group)
+            step += 1
+    return order
+
+
+def estimate_cost(turns: int, model: str) -> float:
+    """--yes 없이 보여 주는 예상 비용(캐싱 없음 기준 추정)."""
+    base, out, _ = PRICES.get(model, PRICES["claude-haiku-5-5"])
+    calls = turns * EST_CALLS_PER_TURN
+    return calls * (EST_INPUT_PER_CALL * base + EST_OUTPUT_PER_CALL * out) / 1_000_000
+
+
 def run(args: argparse.Namespace) -> int:
     settings = get_settings()
-    if "haiku" not in settings.agent_model:
-        print(
-            f"AGENT_MODEL={settings.agent_model}: Haiku가 아니라 실행하지 않는다",
-            file=sys.stderr,
-        )
+    variants = args.variant or [
+        Variant(args.label, settings.agent_model, settings.agent_effort)
+    ]
+    if len({v.label for v in variants}) != len(variants):
+        print("--variant 이름이 겹친다", file=sys.stderr)
         return 2
+    for v in variants:
+        if "haiku" not in v.model and v.model != args.allow_model:
+            print(
+                f"{v.label}: {v.model}은 Haiku가 아니라 실행하지 않는다(--allow-model {v.model})",
+                file=sys.stderr,
+            )
+            return 2
+        if v.model not in PRICES:
+            print(
+                f"{v.label}: {v.model} 단가가 없어 Haiku 단가로 셈한다", file=sys.stderr
+            )
     # 녹화 응답이 아니라 실제 Claude로 잰다. 환율은 스냅샷 값으로 고정해 도구 결과를 전후 같게 한다.
     settings.agent_demo_cache = False
     settings.web_fx_url = None
@@ -287,61 +362,82 @@ def run(args: argparse.Namespace) -> int:
         print(f"없는 시나리오: {sorted(missing)}", file=sys.stderr)
         return 2
     turns = args.reps * sum(len(s.turns) for s in scenarios)
-    calls = turns * EST_CALLS_PER_TURN
-    estimate = (
-        calls
-        * (EST_INPUT_PER_CALL * INPUT_PER_MTOK + EST_OUTPUT_PER_CALL * OUTPUT_PER_MTOK)
-        / 1_000_000
-    )
+    total = 0.0
+    for v in variants:
+        cost = estimate_cost(turns, v.model)
+        total += cost
+        print(
+            f"{v.label}: 모델 {v.model}(effort {v.effort}), 에이전트 턴 {turns}번, "
+            f"예상 LLM 호출 약 {turns * EST_CALLS_PER_TURN:.0f}번, 예상 비용(캐싱 없음 기준 추정) 약 ${cost:.2f}"
+        )
     print(
-        f"모델 {settings.agent_model}(effort {settings.agent_effort}), 시나리오 {','.join(only)}, "
-        f"반복 {args.reps}번, 에이전트 턴 {turns}번, 예상 LLM 호출 약 {calls:.0f}번, "
-        f"예상 비용(캐싱 없음 기준 추정) 약 ${estimate:.2f}"
+        f"시나리오 {','.join(only)}, 반복 {args.reps}번, 설정 {len(variants)}개, 합계 약 ${total:.2f}"
     )
     if not args.yes:
         print("--yes를 붙여야 실제로 보낸다")
         return 0
-    agent = get_agent(settings)
-    if agent is None:
-        print("ANTHROPIC_API_KEY가 없다", file=sys.stderr)
-        return 2
+    agents = {}
+    for v in variants:
+        agent = get_agent(
+            settings.model_copy(
+                update={"agent_model": v.model, "agent_effort": v.effort}
+            )
+        )
+        if agent is None:
+            print("ANTHROPIC_API_KEY가 없다", file=sys.stderr)
+            return 2
+        agents[v.label] = agent
 
     log = _GraphLogCounter()
     logging.getLogger("api.agent.graph").addHandler(log)
     timing = _TimingCapture()
     attach_timing(timing)
-    app.dependency_overrides[get_agent] = lambda: agent
+    current: dict[str, Any] = {}
+    app.dependency_overrides[get_agent] = lambda: current["agent"]
     client = TestClient(app)
     args.out.parent.mkdir(parents=True, exist_ok=True)
+    started_at = datetime.now(UTC).isoformat(timespec="seconds")
+    commit = _commit()
     with args.out.open("w") as out:
-        header = {
-            "kind": "run",
-            "label": args.label,
-            "model": settings.agent_model,
-            "effort": settings.agent_effort,
-            "prompt_cache": getattr(settings, "agent_prompt_cache", None),
-            "scenarios": only,
-            "reps": args.reps,
-            "commit": _commit(),
-            "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        }
-        out.write(json.dumps(header, ensure_ascii=False) + "\n")
-        for rep in range(1, args.reps + 1):
-            for scenario in scenarios:
-                rows = _run_scenario(
-                    client, agent, scenario, args.label, rep, log, timing
+        for v in variants:
+            header = {
+                "kind": "run",
+                "label": v.label,
+                "model": v.model,
+                "effort": v.effort,
+                "prompt_cache": getattr(settings, "agent_prompt_cache", None),
+                "scenarios": only,
+                "reps": args.reps,
+                "variants": [x.label for x in variants],
+                "commit": commit,
+                "started_at": started_at,
+            }
+            out.write(json.dumps(header, ensure_ascii=False) + "\n")
+        if args.warmup:
+            # 설정마다 첫 대본의 첫 턴을 한 번 보내 캐시를 채우고 기록하지 않는다. 첫 요청의 캐시 쓰기가 그
+            # 설정만 느린 것처럼 보이지 않게 한다. 캐시는 설정(모델·effort)마다 따로다.
+            warm = Scenario("warmup", "", scenarios[0].lang, "", scenarios[0].turns[:1])
+            for v in variants:
+                current["agent"] = agents[v.label]
+                _run_scenario(client, agents[v.label], warm, v.label, 0, log, timing)
+                print(f"[준비] {v.label} 캐시 채움")
+        for rep, scenario, v in interleaved(args.reps, scenarios, variants):
+            agent = agents[v.label]
+            current["agent"] = agent
+            rows = _run_scenario(
+                client, agent, scenario, v.label, rep, log, timing, model=v.model
+            )
+            for row in rows:
+                out.write(json.dumps(row, ensure_ascii=False) + "\n")
+            out.flush()
+            done = [r for r in rows if r["kind"] == "turn"]
+            print(
+                f"[{rep}/{args.reps}] {v.label} {scenario.id}: "
+                + " / ".join(
+                    f"{r['ttft_s']:.1f}s·{r['total_s']:.1f}s·호출{r['llm_calls']}"
+                    for r in done
                 )
-                for row in rows:
-                    out.write(json.dumps(row, ensure_ascii=False) + "\n")
-                out.flush()
-                done = [r for r in rows if r["kind"] == "turn"]
-                print(
-                    f"[{rep}/{args.reps}] {scenario.id}: "
-                    + " / ".join(
-                        f"{r['ttft_s']:.1f}s·{r['total_s']:.1f}s·호출{r['llm_calls']}"
-                        for r in done
-                    )
-                )
+            )
     print(f"기록: {args.out}")
     return 0
 
@@ -651,7 +747,23 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
     run_parser = sub.add_parser("run", help="실제 Claude로 대본을 보내 기록한다")
-    run_parser.add_argument("--label", required=True, help="예: before, after")
+    run_parser.add_argument(
+        "--label", help="설정 하나로 잴 때의 라벨. 예: before, after"
+    )
+    run_parser.add_argument(
+        "--variant",
+        action="append",
+        type=parse_variant,
+        help="비교할 설정 이름=모델:effort. 여러 번 주면 번갈아 잰다(이슈 #125)",
+    )
+    run_parser.add_argument(
+        "--allow-model", help="Haiku가 아닌 모델을 쓸 때 그 모델 이름"
+    )
+    run_parser.add_argument(
+        "--warmup",
+        action="store_true",
+        help="재기 전에 설정마다 한 턴을 보내 캐시를 채운다(기록하지 않음)",
+    )
     run_parser.add_argument("--out", type=Path, required=True)
     run_parser.add_argument("--reps", type=int, default=5)
     run_parser.add_argument("--only", default=",".join(DEFAULT_SCENARIOS))
@@ -661,6 +773,8 @@ def main() -> int:
     summary_parser = sub.add_parser("summary", help="기록 파일들을 표로 요약한다")
     summary_parser.add_argument("files", type=Path, nargs="+")
     args = parser.parse_args()
+    if args.command == "run" and not args.label and not args.variant:
+        parser.error("--label 또는 --variant가 필요하다")
     return run(args) if args.command == "run" else summary(args)
 
 

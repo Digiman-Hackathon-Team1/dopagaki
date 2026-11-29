@@ -372,3 +372,35 @@ def test_reason_checks_look_at_the_cards_reason() -> None:
     assert graded_answer["failures"] == [
         "vands-balsan 추천 이유·답변에 쓰면 안 되는 말: 평점은 낮"
     ]
+
+
+def test_card_judge_sees_new_clinic_fact() -> None:
+    # 도구는 신규 개원 지점의 평점 대신 개원일을 알린다(#101). judge도 같은 사실을 봐야 맞는 이유를 틀렸다고 하지 않는다.
+    from eval_judges import card_comparison_prompt
+
+    from api.domain.catalog import get_catalog
+
+    new = next(p for p in get_catalog().places if p.opened_date)
+    old = next(p for p in get_catalog().places if not p.opened_date)
+    prompt = card_comparison_prompt(
+        [
+            {
+                "placeId": new.id,
+                "clinicNameKo": "새",
+                "rating": 3.7,
+                "reason": "새로 연 곳",
+            },
+            {
+                "placeId": old.id,
+                "clinicNameKo": "옛",
+                "rating": 4.0,
+                "reason": "평점 4.0",
+            },
+        ]
+    )
+
+    assert (
+        f'"newClinic": "opened {new.opened_date}, rating still being collected"'
+        in prompt
+    )
+    assert prompt.count('"newClinic"') == 1
