@@ -565,10 +565,16 @@
 .dopa-agent-inline-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 12px;
+  gap: 3px;
+  max-width: 100%;
+  font-size: 11.5px;
   font-weight: 700;
-  color: var(--color-ink);
+  color: var(--color-accent);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.dopa-agent-inline-link:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -1449,6 +1455,7 @@
   position: relative;
   z-index: 1;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-width: 0;
 }
@@ -1605,6 +1612,7 @@
 }
 
 /* Compact bookmark save button (24x24 visual, 36x36 tap zone) */
+.dopa-chat-shell .agent-reply .agent-card .dopa-agent-save-btn,
 .agent-card .dopa-agent-save-btn,
 .dopa-agent-save-btn {
   position: relative;
@@ -1618,6 +1626,7 @@
   border: 1px solid rgb(31 42 107 / 0.11);
   background: rgb(255 255 255 / 0.85);
   color: var(--color-muted);
+  text-align: center;
   cursor: pointer;
   flex-shrink: 0;
   transition:
@@ -1633,6 +1642,7 @@
   inset: -6px;
 }
 
+.dopa-chat-shell .agent-reply .agent-card .dopa-agent-save-btn.is-saved,
 .agent-card .dopa-agent-save-btn.is-saved,
 .dopa-agent-save-btn.is-saved {
   border-color: rgb(214 64 159 / 0.34);
@@ -1668,7 +1678,9 @@
   white-space: nowrap;
 }
 
+.agent-card.dopa-agent-card .dopa-agent-card-loc strong,
 .dopa-agent-card-loc strong {
+  font-size: inherit;
   font-weight: 650;
   color: var(--color-ink-2);
 }
@@ -1689,6 +1701,7 @@
   min-width: 0;
 }
 
+.agent-card.dopa-agent-card .dopa-agent-price-nums strong,
 .dopa-agent-price-nums strong {
   font-size: 22px;
   font-weight: 850;
@@ -1700,6 +1713,7 @@
 .agent-card.dopa-agent-card.is-rank1-lightning .dopa-agent-price-nums strong {
   font-size: 25px;
   font-weight: 900;
+  color: var(--color-ink);
 }
 
 .dopa-agent-price-nums > span {
@@ -1814,6 +1828,7 @@
   padding-top: 2px;
 }
 
+.dopa-chat-shell .agent-reply .agent-card .dopa-agent-action-btn,
 .agent-card .dopa-agent-action-btn,
 .dopa-agent-action-btn {
   flex: 1 1 auto;
@@ -1822,6 +1837,7 @@
   justify-content: center;
   gap: 3px;
   min-height: 34px;
+  margin: 0;
   padding: 0 11px;
   border-radius: 11px;
   border: 1px solid rgb(31 42 107 / 0.12);
@@ -1830,11 +1846,13 @@
   font-size: 12px;
   font-weight: 700;
   letter-spacing: -0.015em;
+  text-align: center;
   cursor: pointer;
   white-space: nowrap;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
+.dopa-chat-shell .agent-reply .agent-card .dopa-agent-action-btn.is-primary,
 .agent-card .dopa-agent-action-btn.is-primary,
 .dopa-agent-action-btn.is-primary {
   border-color: var(--color-ink);
@@ -1842,6 +1860,7 @@
   color: #ffffff;
 }
 
+.dopa-chat-shell .agent-reply .agent-card .dopa-agent-action-btn.is-ghost,
 .agent-card .dopa-agent-action-btn.is-ghost,
 .dopa-agent-action-btn.is-ghost {
   flex: 0 0 auto;
@@ -1853,6 +1872,7 @@
   font-weight: 600;
 }
 
+.dopa-chat-shell .agent-reply .agent-card .dopa-agent-action-btn.is-ghost.is-open,
 .agent-card .dopa-agent-action-btn.is-ghost.is-open,
 .dopa-agent-action-btn.is-ghost.is-open {
   color: var(--color-ink);
@@ -1873,10 +1893,12 @@
 
 .dopa-agent-details-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid rgb(31 42 107 / 0.08);
+  min-width: 0;
 }
 
 .dopa-agent-compare-note {
@@ -1957,6 +1979,13 @@
   font-size: 12px;
 }
 
+.agent-card.dopa-agent-card .dopa-agent-comp-row strong {
+  font-size: inherit;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.dopa-chat-shell .agent-reply .dopa-agent-more-btn,
 .dopa-agent-more-btn {
   display: flex;
   align-items: center;
@@ -1964,6 +1993,7 @@
   gap: 5px;
   width: 100%;
   min-height: 34px;
+  margin: 0;
   padding: 6px 12px;
   border-radius: 12px;
   border: 1px dashed var(--color-line);
@@ -1971,6 +2001,7 @@
   color: var(--color-ink-2);
   font-size: 12px;
   font-weight: 700;
+  text-align: center;
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
@@ -1992,26 +2023,31 @@
 }
 
 @media (hover: hover) {
+  .dopa-chat-shell .agent-reply .agent-card .dopa-agent-save-btn:hover,
   .agent-card .dopa-agent-save-btn:hover,
   .dopa-agent-save-btn:hover {
     border-color: var(--color-accent);
     background: #fff5fa;
     color: var(--color-accent);
   }
+  .dopa-chat-shell .agent-reply .agent-card .dopa-agent-action-btn:hover,
   .agent-card .dopa-agent-action-btn:hover,
   .dopa-agent-action-btn:hover {
     border-color: var(--color-accent);
   }
+  .dopa-chat-shell .agent-reply .agent-card .dopa-agent-action-btn.is-ghost:hover,
   .agent-card .dopa-agent-action-btn.is-ghost:hover,
   .dopa-agent-action-btn.is-ghost:hover {
     border-color: transparent;
     color: var(--color-ink);
   }
+  .dopa-chat-shell .agent-reply .agent-card .dopa-agent-action-btn.is-primary:hover,
   .agent-card .dopa-agent-action-btn.is-primary:hover,
   .dopa-agent-action-btn.is-primary:hover {
     background: var(--color-accent);
     border-color: var(--color-accent);
   }
+  .dopa-chat-shell .agent-reply .dopa-agent-more-btn:hover,
   .dopa-agent-more-btn:hover {
     border-color: var(--color-accent);
     background: var(--color-paper);
@@ -2020,6 +2056,22 @@
 }
 
 @media (max-width: 420px) {
+  .dopa-agent-price-hero {
+    gap: 4px 6px;
+  }
+  .dopa-agent-price-nums {
+    gap: 4px;
+  }
+  .agent-card.dopa-agent-card.is-rank1-lightning .dopa-agent-price-nums strong {
+    font-size: 22.5px;
+  }
+  .dopa-agent-price-right {
+    gap: 4px;
+  }
+  .agent-card.dopa-agent-card.is-rank1-lightning .dopa-agent-save-pill {
+    font-size: 11px;
+    padding: 2.5px 8px;
+  }
   .dopa-agent-cmp-table {
     font-size: 12px;
   }
@@ -2899,12 +2951,28 @@
   letter-spacing: -0.015em;
 }
 
-/* Crisp editorial markdown rhythm */
+/* Crisp editorial reply & markdown rhythm */
+.dopa-chat-shell .agent-reply {
+  gap: 8px;
+  word-break: var(--word-break-cjk);
+  overflow-wrap: anywhere;
+}
+
+.dopa-agent-prose-block {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
 .dopa-chat-shell .agent-markdown {
   font-size: 13.8px;
   line-height: 1.58;
   letter-spacing: -0.015em;
   color: var(--color-ink);
+}
+
+.dopa-chat-shell .agent-markdown :is(p, ul, ol, table) {
+  margin: 6px 0;
 }
 
 .dopa-chat-shell .agent-markdown > :first-child {
@@ -2915,11 +2983,159 @@
   margin-bottom: 0;
 }
 
+.dopa-chat-shell .agent-markdown ul {
+  display: grid;
+  gap: 5px;
+  list-style: disc;
+  padding-left: 16px;
+}
+
+.dopa-chat-shell .agent-markdown ol {
+  display: grid;
+  gap: 5px;
+  list-style: decimal;
+  padding-left: 17px;
+}
+
+.dopa-chat-shell .agent-markdown strong {
+  font-weight: 750;
+  color: var(--color-ink);
+}
+
 .dopa-chat-shell .agent-markdown li::marker {
   color: var(--color-accent);
 }
 
+/* ── 7. Editorial Reply Footer (Exclusions · Cautions · Suggestions · Disclaimer) ── */
+.dopa-chat-shell .agent-reply .dopa-agent-exclusions {
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--color-rule);
+  background: var(--color-paper);
+}
+
+.dopa-chat-shell .agent-reply .dopa-agent-exclusions summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--color-muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+.dopa-chat-shell .agent-reply .dopa-agent-exclusions summary::-webkit-details-marker {
+  display: none;
+}
+
+.dopa-chat-shell .agent-reply .dopa-agent-exclusions[open] .dopa-agent-chev {
+  transform: rotate(180deg);
+}
+
+.dopa-chat-shell .agent-reply .dopa-agent-exclusions-list {
+  padding-top: 5px;
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--color-muted);
+}
+
+.dopa-chat-shell .agent-reply .dopa-agent-exclusions-list p {
+  margin: 0;
+}
+
+.dopa-chat-shell .agent-reply .dopa-agent-cautions {
+  display: grid;
+  gap: 4px;
+}
+
+.dopa-chat-shell .agent-reply .dopa-agent-cautions p {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--color-muted);
+  line-height: 1.4;
+}
+
+.dopa-chat-shell .agent-reply .dopa-agent-cautions svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--color-accent);
+}
+
+.dopa-chat-shell .agent-reply .dopa-agent-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 1px;
+}
+
+.dopa-chat-shell .agent-reply .dopa-agent-suggest-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  margin: 0;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-line);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 650;
+  text-align: left;
+  white-space: normal;
+  word-break: var(--word-break-cjk);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+}
+
+.dopa-chat-shell .agent-reply .dopa-agent-suggest-chip svg {
+  flex-shrink: 0;
+  color: var(--color-muted);
+}
+
+.dopa-chat-shell .agent-reply .dopa-agent-suggest-chip:active {
+  transform: scale(0.97);
+}
+
+.dopa-chat-shell .agent-reply .dopa-agent-disclaimer {
+  display: block;
+  font-size: 10.5px;
+  color: var(--color-muted);
+  opacity: 0.78;
+}
+
+.dopa-chat-shell .agent-fallback {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--color-line);
+  background: var(--color-paper);
+  display: grid;
+  gap: 8px;
+}
+
+.dopa-chat-shell .agent-fallback p {
+  margin: 0;
+  font-size: 13px;
+}
+
+/* Desktop VaulSheet alignment: prevent agent.css max-width: 100% from overflowing right of the 480px app column */
+@media (min-width: 960px) {
+  .vs-panel.agent-question-sheet,
+  .vs-panel.agent-memory-sheet {
+    max-width: 480px;
+  }
+}
+
 /* Crisp Zero-Blur Dopamine Pop Reveal when final Reply settles */
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-prose-block,
 .dopa-chat-shell .agent-reply:not(.agent-streaming) > .agent-summary,
 .dopa-chat-shell .agent-reply:not(.agent-streaming) > .agent-markdown,
 .dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-ctx-strip {
@@ -2927,6 +3143,10 @@
   animation: dopa-fade-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-exclusions,
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-cautions,
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-suggestions,
+.dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-disclaimer,
 .dopa-chat-shell .agent-reply:not(.agent-streaming) > details,
 .dopa-chat-shell .agent-reply:not(.agent-streaming) > h3,
 .dopa-chat-shell .agent-reply:not(.agent-streaming) > p:not(.agent-summary),
@@ -2948,6 +3168,7 @@
 }
 
 @media (hover: hover) {
+  .dopa-chat-shell .agent-reply .dopa-agent-suggest-chip:hover,
   .dopa-chat-shell .agent-reply > section button:hover {
     border-color: var(--color-accent);
     background: var(--color-soft);
@@ -2957,9 +3178,14 @@
 @media (prefers-reduced-motion: reduce) {
   .dopa-chat-shell .agent-turn,
   .dopa-chat-shell .agent-streaming[aria-busy='true'] .agent-markdown > :last-child::after,
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-prose-block,
   .dopa-chat-shell .agent-reply:not(.agent-streaming) > .agent-summary,
   .dopa-chat-shell .agent-reply:not(.agent-streaming) > .agent-markdown,
   .dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-ctx-strip,
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-exclusions,
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-cautions,
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-suggestions,
+  .dopa-chat-shell .agent-reply:not(.agent-streaming) > .dopa-agent-disclaimer,
   .dopa-chat-shell .agent-reply:not(.agent-streaming) > details,
   .dopa-chat-shell .agent-reply:not(.agent-streaming) > h3,
   .dopa-chat-shell .agent-reply:not(.agent-streaming) > p:not(.agent-summary),
