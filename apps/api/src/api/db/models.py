@@ -5,7 +5,9 @@
 가장 직접적인 순 등) 목록에서 온 행에는 `position`을 둔다.
 """
 
-from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, Text
+from datetime import date, datetime
+
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -183,3 +185,22 @@ class Proof(Base):
     captured_date: Mapped[str] = mapped_column(String)
     has_screenshot: Mapped[bool] = mapped_column(Boolean)
     matched_text: Mapped[str | None] = mapped_column(Text)
+
+
+class Booking(Base):
+    """도파가키에서 들어온 예약 요청. 금액·수수료는 요청 시점에 계산해 저장한다(수수료율이 바뀌어도 과거 매출은 그대로)."""
+
+    __tablename__ = "booking"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    place_id: Mapped[str] = mapped_column(String, index=True)
+    menu_ids: Mapped[str] = mapped_column(Text)  # 쉼표로 이은 시술 ID
+    guest_name: Mapped[str] = mapped_column(String)
+    contact: Mapped[str] = mapped_column(String)
+    visit_date: Mapped[date] = mapped_column(Date)
+    time_slot: Mapped[str] = mapped_column(String)
+    people: Mapped[int] = mapped_column(Integer)
+    total_krw: Mapped[int] = mapped_column(Integer)
+    commission_krw: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

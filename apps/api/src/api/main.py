@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from api.agent.router import router as agent_router
 from api.agent.service import warm_up
+from api.booking.router import router as booking_router
 from api.pricing.router import router as pricing_router
 
 # 그래프의 동기 노드(LLM 호출·도구)는 이벤트 루프의 기본 스레드 풀에서 돈다. 기본 크기(CPU 수 + 4)는 작은
@@ -29,6 +30,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="API", lifespan=lifespan)
 app.include_router(agent_router)
 app.include_router(pricing_router)
+app.include_router(booking_router)
 
 
 class Health(BaseModel):

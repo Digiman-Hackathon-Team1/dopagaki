@@ -28,6 +28,7 @@ TABLES = {
     "offer",
     "channel",
     "proof",
+    "booking",
 }
 
 

@@ -75,7 +75,7 @@ Railway 프로젝트 `dopagaki`에 서비스 두 개가 있다.
 
 | 서비스 | Dockerfile Path | Healthcheck | 변수 |
 | --- | --- | --- | --- |
-| `api` | `apps/api/Dockerfile` | `/api/health` | `PORT=8000`, `ANTHROPIC_API_KEY` |
+| `api` | `apps/api/Dockerfile` | `/api/health` | `PORT=8000`, `ANTHROPIC_API_KEY`, `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `BACKOFFICE_KEY` |
 | `web` | `apps/web/Dockerfile` | `/` | `API_URL=http://${{api.RAILWAY_PRIVATE_DOMAIN}}:${{api.PORT}}` |
 
 - 두 서비스 모두 Root Directory는 레포 루트다. Watch Paths로 해당 앱이 바뀔 때만 배포한다.
