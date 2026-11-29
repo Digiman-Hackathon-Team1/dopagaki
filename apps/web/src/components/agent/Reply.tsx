@@ -1,12 +1,11 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { ChevronDown, Plus, Sparkles, Star } from 'lucide-react';
+import { ChevronDown, ChevronRight, Info, Plus, Sparkles, Star } from 'lucide-react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Schemas } from '@repo/api-client';
 import { areas, menus } from '@/data/prices.json';
 import { isNewClinic } from '@/data/brand-reviews.ts';
-import { SvgIcon } from '@/components/SvgIcon';
 import { BlurFade } from '@/components/ui/blur-fade.tsx';
 import { NumFlow, YenFlow } from '@/components/ui/number-flow.tsx';
 import {
@@ -14,6 +13,7 @@ import {
   DisclosureContent,
   DisclosureTrigger,
 } from '@/components/motion-primitives/disclosure.tsx';
+import './agent.css';
 import { Questions, type Send } from './Questions';
 import {
   BookingCard,
@@ -25,7 +25,6 @@ import {
 } from './Cards';
 import { PriceTableLink } from './PriceTableLink';
 import { copy } from './copy';
-import './agent.css';
 import './dopa-agent-ui.css';
 
 type Lang = Schemas['ChatRequest']['lang'];
@@ -1046,8 +1045,12 @@ export function Reply({
 
   return (
     <div className="agent-reply">
-      {reply.conditionSummary && <p className="agent-summary">{reply.conditionSummary}</p>}
-      <AnswerText text={reply.answer} />
+      {(reply.conditionSummary || reply.answer) && (
+        <div className="dopa-agent-prose-block">
+          {reply.conditionSummary && <p className="agent-summary">{reply.conditionSummary}</p>}
+          {reply.answer && <AnswerText text={reply.answer} />}
+        </div>
+      )}
       {reply.fallback && (
         <aside className="agent-fallback">
           <p>{reply.fallback === 'daily_limit' ? copy[replyLang].dailyLimit : copy[replyLang].fallbackError}</p>
@@ -1199,36 +1202,61 @@ export function Reply({
       )}
 
       {reply.exclusions.length > 0 && (
-        <details>
-          <summary>{ja ? '候補から除外したクリニック' : '추천에서 제외된 병원'}</summary>
-          {reply.exclusions.map(e => (
-            <p key={[e.searchId, e.menuId, e.reason].join(':')}>
-              {ja ? '検索' : '검색'} {e.searchId.replace(/^s/, '')} ·{' '}
-              {menus.find(menu => menu.id === e.menuId)?.[ja ? 'shortJa' : 'shortKo'] ?? e.menuId} ·{' '}
-              {ja ? japaneseExclusions[e.reason] : exclusions[e.reason]} · {e.clinicCount}
-              {ja ? '院' : '곳'}
-            </p>
-          ))}
+        <details className="dopa-agent-exclusions">
+          <summary>
+            <span>
+              {ja
+                ? `条件外の院（${reply.exclusions.reduce((s, e) => s + e.clinicCount, 0)}件）`
+                : `조건 외 제외된 병원 (${reply.exclusions.reduce((s, e) => s + e.clinicCount, 0)}곳)`}
+            </span>
+            <ChevronDown size={13} strokeWidth={2.2} className="dopa-agent-chev" aria-hidden="true" />
+          </summary>
+          <div className="dopa-agent-exclusions-list">
+            {reply.exclusions.map(e => (
+              <p key={[e.searchId, e.menuId, e.reason].join(':')}>
+                {showSearch ? `${ja ? '検索' : '검색'} ${e.searchId.replace(/^s/, '')} · ` : ''}
+                {menus.find(menu => menu.id === e.menuId)?.[ja ? 'shortJa' : 'shortKo'] ?? e.menuId} ·{' '}
+                {ja ? japaneseExclusions[e.reason] : exclusions[e.reason]} · {e.clinicCount}
+                {ja ? '院' : '곳'}
+              </p>
+            ))}
+          </div>
         </details>
       )}
+
       {reply.questions.length > 0 && <Questions lang={lang} items={reply.questions} send={send} />}
-      {reply.cautions.length > 0 && <h3>{ja ? '確認しておきたいこと' : '확인할 사항'}</h3>}
-      {reply.cautions.map(text => (
-        <p key={text}>
-          <SvgIcon name="info" /> {text}
-        </p>
-      ))}
-      <small>{reply.disclaimer}</small>
+
+      {reply.cautions.length > 0 && (
+        <div className="dopa-agent-cautions">
+          {reply.cautions.map(text => (
+            <p key={text}>
+              <Info size={13} strokeWidth={2.2} aria-hidden="true" />
+              <span>{text}</span>
+            </p>
+          ))}
+        </div>
+      )}
+
       {reply.suggestions.length > 0 && (
-        <section>
-          <h3>{ja ? '続けて質問する' : '이어서 물어보기'}</h3>
+        <div
+          className="dopa-agent-suggestions"
+          aria-label={ja ? '続けて質問' : '이어서 물어보기'}
+        >
           {reply.suggestions.map(s => (
-            <button key={s} onClick={() => send(s)}>
-              {s} <SvgIcon name="chevronRight" />
+            <button
+              type="button"
+              key={s}
+              className="dopa-agent-suggest-chip"
+              onClick={() => send(s)}
+            >
+              <span>{s}</span>
+              <ChevronRight size={13} strokeWidth={2.3} aria-hidden="true" />
             </button>
           ))}
-        </section>
+        </div>
       )}
+
+      <small className="dopa-agent-disclaimer">{reply.disclaimer}</small>
     </div>
   );
 }
