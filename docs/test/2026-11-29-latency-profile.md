@@ -5,6 +5,7 @@
 - 모델: `claude-haiku-5-5` (effort `medium`, max_tokens 16000, 프롬프트 캐싱 켬)
 - 기준 문서: 노션 설계 문서 6장 "응답 시간: 목표는 측정 후 정한다", "관측: 턴별 도구 호출과 소요 시간을 구조화 로그로 남긴다"
 - 실행 스크립트: [`apps/api/scripts/measure_turn_cost.py`](../../apps/api/scripts/measure_turn_cost.py), 대본은 [`eval_scenarios.py`](../../apps/api/scripts/eval_scenarios.py)
+- 측정 원본: [`data/2026-11-29-latency/`](data/2026-11-29-latency/) (파일 설명은 그 폴더의 README)
 
 ## 1. 요약
 
