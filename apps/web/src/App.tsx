@@ -274,6 +274,7 @@ export function App() {
     loadSavedClinicPlans()
   );
   const [clinicFocusCalc, setClinicFocusCalc] = useState<boolean>(false);
+  const [clinicOpenBooking, setClinicOpenBooking] = useState<boolean>(false);
 
   const [userLocation, setUserLocation] = useState<GeoPoint | null>(() => loadCachedUserLocation());
   const userLocationRef = useRef<GeoPoint | null>(userLocation);
@@ -708,7 +709,7 @@ export function App() {
     pushHistory: boolean,
     initialMenus?: string[],
     initialVisits = 1,
-    options?: { focusCalc?: boolean }
+    options?: { focusCalc?: boolean; openBooking?: boolean }
   ) => {
     const place = dataset.places.find((p) => p.id === placeId);
     if (!place) return;
@@ -728,6 +729,7 @@ export function App() {
     setClinicSelectedMenus(nextMenus);
     setClinicVisits(nextVisits);
     setClinicFocusCalc(Boolean(options?.focusCalc));
+    setClinicOpenBooking(Boolean(options?.openBooking));
     setActiveClinicId(place.id);
 
     if (pushHistory) {
@@ -752,6 +754,7 @@ export function App() {
   const navigateToHome = (pushHistory: boolean, targetScroll?: 'list') => {
     setActiveClinicId(null);
     setClinicFocusCalc(false);
+    setClinicOpenBooking(false);
     if (pushHistory) {
       try {
         const nextUrl = buildHomeUrl({
@@ -1198,6 +1201,7 @@ export function App() {
               savedPlan={savedClinicPlans[activeClinicPlace.id] ?? null}
               backTo={lastMainTabRef.current}
               focusBundleEditor={clinicFocusCalc}
+              openBookingSheet={clinicOpenBooking}
               onRequestLocation={() => requestUserLocation({ silent: false, fresh: true })}
             />
           </div>
@@ -1263,10 +1267,10 @@ export function App() {
                 }
               );
             }}
-            onOpenClinic={(pid, menus) => {
+            onOpenClinic={(pid, menus, options) => {
               triggerHaptic(10);
               if (menus[0]) setMenuId(menus[0]);
-              navigateToClinic(pid, true, menus, 1);
+              navigateToClinic(pid, true, menus, 1, { openBooking: options?.booking });
             }}
             onOpenPriceTable={() => {
               triggerHaptic(10);

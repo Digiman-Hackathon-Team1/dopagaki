@@ -161,7 +161,7 @@ function Card({
   send: Send;
   saved?: boolean;
   onToggleSave?: () => void;
-  onOpenClinic?: (placeId: string, menuIds: string[]) => void;
+  onOpenClinic?: (placeId: string, menuIds: string[], options?: { booking?: boolean }) => void;
   lightning?: boolean;
 }) {
   const [showProof, setShowProof] = useState(false);
@@ -293,11 +293,13 @@ function Card({
               whileTap={{ scale: 0.975 }}
               className="dopa-agent-action-btn is-primary"
               onClick={() =>
-                send(
-                  replyJa
-                    ? `${card.clinicNameJa}の${card.menuNameJa}の予約方法を教えてください。`
-                    : `${card.clinicNameKo}에서 ${card.menuNameKo} 예약 방법을 알려 주세요.`
-                )
+                onOpenClinic
+                  ? onOpenClinic(card.placeId, [card.menuId], { booking: true })
+                  : send(
+                      replyJa
+                        ? `${card.clinicNameJa}の${card.menuNameJa}の予約方法を教えてください。`
+                        : `${card.clinicNameKo}에서 ${card.menuNameKo} 예약 방법을 알려 주세요.`
+                    )
               }
             >
               <span>{ja ? '予約・メモ' : '예약·메모'}</span>
@@ -451,7 +453,7 @@ function BundleCard({
   send: Send;
   saved?: boolean;
   onToggleSave?: () => void;
-  onOpenClinic?: (placeId: string, menuIds: string[]) => void;
+  onOpenClinic?: (placeId: string, menuIds: string[], options?: { booking?: boolean }) => void;
   lightning?: boolean;
 }) {
   const [showProof, setShowProof] = useState(false);
@@ -593,11 +595,13 @@ function BundleCard({
               whileTap={{ scale: 0.975 }}
               className="dopa-agent-action-btn is-primary"
               onClick={() =>
-                send(
-                  replyJa
-                    ? `${card.clinicNameJa}で${replyNames.join('と')}をまとめて受ける予約方法を教えてください。`
-                    : `${card.clinicNameKo}에서 ${replyNames.join(' + ')} 묶음으로 받는 예약 방법을 알려 주세요.`
-                )
+                onOpenClinic
+                  ? onOpenClinic(card.placeId, menuIds, { booking: true })
+                  : send(
+                      replyJa
+                        ? `${card.clinicNameJa}で${replyNames.join('と')}をまとめて受ける予約方法を教えてください。`
+                        : `${card.clinicNameKo}에서 ${replyNames.join(' + ')} 묶음으로 받는 예약 방법을 알려 주세요.`
+                    )
               }
             >
               <span>{ja ? '予約・メモ' : '묶음 예약·메모'}</span>
@@ -703,7 +707,7 @@ function TripPlanCard({
   send: Send;
   savedSet: Set<string>;
   onToggleSaveClinic?: (placeId: string, menuIds?: string[]) => void;
-  onOpenClinic?: (placeId: string, menuIds: string[]) => void;
+  onOpenClinic?: (placeId: string, menuIds: string[], options?: { booking?: boolean }) => void;
 }) {
   const ja = lang === 'ja';
   const replyJa = replyLang === 'ja';
@@ -999,7 +1003,7 @@ export function Reply({
   send: Send;
   savedIds?: string[];
   onToggleSaveClinic?: (placeId: string, menuIds?: string[]) => void;
-  onOpenClinic?: (placeId: string, menuIds: string[]) => void;
+  onOpenClinic?: (placeId: string, menuIds: string[], options?: { booking?: boolean }) => void;
   onPriceTable?: () => void;
 }) {
   const [showAllClinics, setShowAllClinics] = useState(false);
