@@ -48,7 +48,7 @@ export function AgentConsultView({
   chat: AgentChat;
   savedIds?: string[];
   onToggleSaveClinic?: (placeId: string, menuIds?: string[]) => void;
-  onOpenClinic?: (placeId: string, menuIds: string[]) => void;
+  onOpenClinic?: (placeId: string, menuIds: string[], options?: { booking?: boolean }) => void;
   onOpenPriceTable: () => void;
   onHaptic: () => void;
 }) {

@@ -112,6 +112,8 @@ export interface ClinicPageViewProps {
   savedPlan?: SavedClinicPlan | null;
   backTo?: 'list' | 'info' | 'recommend' | 'saved';
   focusBundleEditor?: boolean;
+  /** AI 상담 카드의 예약 버튼으로 들어오면 예약 시트를 바로 연다. */
+  openBookingSheet?: boolean;
   onRequestLocation: () => void;
 }
 
@@ -155,6 +157,7 @@ export function ClinicPageView({
   savedPlan: savedPlanProp,
   backTo = 'list',
   focusBundleEditor = false,
+  openBookingSheet = false,
   onRequestLocation
 }: ClinicPageViewProps) {
   const proofStageRef = useRef<HTMLDivElement>(null);
@@ -205,6 +208,11 @@ export function ClinicPageView({
     setSavedIds(loadSavedClinicIds());
     setSavedPlansMap(loadSavedClinicPlans());
   }, [place.id]);
+
+  // 장소가 바뀔 때 시트를 닫는 위 effect 뒤에 둬야 예약 시트가 열린 채로 남는다.
+  useEffect(() => {
+    if (openBookingSheet) setBookingOpen(true);
+  }, [openBookingSheet, place.id]);
 
   useEffect(() => {
     if (!focusBundleEditor) return;
