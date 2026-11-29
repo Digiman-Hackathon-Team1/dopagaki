@@ -1072,6 +1072,13 @@
             "type": "array",
             "title": "Menunamesko"
           },
+          "menuNamesJa": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Menunamesja"
+          },
           "guestName": {
             "type": "string",
             "title": "Guestname"
@@ -1131,6 +1138,7 @@
           "placeNameJa",
           "menuIds",
           "menuNamesKo",
+          "menuNamesJa",
           "guestName",
           "contact",
           "visitDate",
@@ -2864,6 +2872,10 @@
             "type": "string",
             "title": "Placenameko"
           },
+          "placeNameJa": {
+            "type": "string",
+            "title": "Placenameja"
+          },
           "bookings": {
             "type": "integer",
             "title": "Bookings"
@@ -2890,6 +2902,7 @@
         "required": [
           "placeId",
           "placeNameKo",
+          "placeNameJa",
           "bookings",
           "confirmed",
           "grossKrw",
