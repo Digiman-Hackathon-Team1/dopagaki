@@ -877,6 +877,125 @@
         }
       }
     },
+    "/api/admin/settings": {
+      "get": {
+        "tags": [
+          "booking"
+        ],
+        "summary": "Get Admin Settings",
+        "operationId": "getAdminSettings",
+        "parameters": [
+          {
+            "name": "X-Admin-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Admin-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformSettings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "키가 맞지 않음"
+          },
+          "503": {
+            "description": "BACKOFFICE_KEY가 설정되지 않음"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "booking"
+        ],
+        "summary": "Update Admin Settings",
+        "description": "수수료율을 바꾼다. 이미 들어온 예약의 수수료는 그대로 둔다.",
+        "operationId": "updateAdminSettings",
+        "parameters": [
+          {
+            "name": "X-Admin-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Admin-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformSettings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "키가 맞지 않음"
+          },
+          "503": {
+            "description": "BACKOFFICE_KEY가 설정되지 않음"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "summary": "Get Health",
@@ -3261,6 +3380,23 @@
         ],
         "title": "PlanVisit",
         "description": "병원 한 곳에 한 번 가는 일정. 같은 병원에서 받는 시술은 한 번 방문으로 묶는다."
+      },
+      "PlatformSettings": {
+        "properties": {
+          "commissionRate": {
+            "type": "number",
+            "maximum": 0.5,
+            "minimum": 0.0,
+            "title": "Commissionrate"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "commissionRate"
+        ],
+        "title": "PlatformSettings",
+        "description": "수수료율(0~0.5). 바꾸면 새로 들어오는 예약부터 적용한다."
       },
       "PriceComparison": {
         "properties": {

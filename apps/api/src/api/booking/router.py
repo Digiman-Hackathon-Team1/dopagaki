@@ -13,6 +13,7 @@ from api.booking.schemas import (
     CreateBookingRequest,
     NewBookingEvent,
     PartnerStreamEvent,
+    PlatformSettings,
     RevenueSummary,
     StreamReadyEvent,
     UpdateBookingStatusRequest,
@@ -129,3 +130,20 @@ def update_partner_booking(
 @router.get("/admin/revenue", operation_id="getAdminRevenue", responses=AUTH_RESPONSES)
 def get_admin_revenue(service: AdminService) -> RevenueSummary:
     return service.revenue()
+
+
+@router.get(
+    "/admin/settings", operation_id="getAdminSettings", responses=AUTH_RESPONSES
+)
+def get_admin_settings(service: AdminService) -> PlatformSettings:
+    return service.settings()
+
+
+@router.put(
+    "/admin/settings", operation_id="updateAdminSettings", responses=AUTH_RESPONSES
+)
+def update_admin_settings(
+    body: PlatformSettings, service: AdminService
+) -> PlatformSettings:
+    """수수료율을 바꾼다. 이미 들어온 예약의 수수료는 그대로 둔다."""
+    return service.update_settings(body)

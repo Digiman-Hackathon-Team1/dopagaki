@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 from api.booking.service import get_booking_sessions
 from api.db.engine import session_factory
 from api.db.seed import migrate
-from api.domain.booking import COMMISSION_RATE
+from api.domain.booking import DEFAULT_COMMISSION_RATE
 from api.domain.calc import js_round
 from api.domain.catalog import get_catalog
 from api.main import app
@@ -96,14 +96,14 @@ def test_booking_flow_counts_commission_on_confirmed_only() -> None:
     assert confirmed.json()["status"] == "confirmed"
 
     revenue = client.get("/api/admin/revenue", headers={"X-Admin-Key": SECRET}).json()
-    assert revenue["commissionRate"] == COMMISSION_RATE
+    assert revenue["commissionRate"] == DEFAULT_COMMISSION_RATE
     assert (revenue["bookings"], revenue["confirmed"], revenue["requested"]) == (
         3 - 1,
         1,
         1,
     )
     assert revenue["grossKrw"] == unit_krw * 2
-    assert revenue["commissionKrw"] == js_round(unit_krw * 2 * COMMISSION_RATE)
+    assert revenue["commissionKrw"] == js_round(unit_krw * 2 * DEFAULT_COMMISSION_RATE)
 
 
 def test_partner_key_only_opens_its_own_place() -> None:
@@ -204,3 +204,51 @@ def test_new_booking_reaches_watching_place_only(tmp_path: Path) -> None:
     booking_id, leaked = asyncio.run(run())
     assert booking_id == 1
     assert not leaked
+
+
+def test_admin_commission_rate_applies_to_new_bookings_only() -> None:
+    place_id, menu_id, unit_krw = _place_and_menu()
+    admin = {"X-Admin-Key": SECRET}
+    old = _book(place_id, menu_id)
+
+    res = client.put(
+        "/api/admin/settings", json={"commissionRate": 0.15}, headers=admin
+    )
+    assert res.json() == {"commissionRate": 0.15}
+    assert client.get("/api/admin/settings", headers=admin).json() == {
+        "commissionRate": 0.15
+    }
+    new = _book(place_id, menu_id)
+
+    key = _partner_key(place_id)
+    items = client.get(
+        f"/api/partner/{place_id}/bookings", headers={"X-Partner-Key": key}
+    ).json()["items"]
+    by_id = {b["id"]: b["commissionKrw"] for b in items}
+    assert by_id[old["id"]] == js_round(unit_krw * DEFAULT_COMMISSION_RATE)
+    assert by_id[new["id"]] == js_round(unit_krw * 0.15)
+    revenue = client.get("/api/admin/revenue", headers=admin).json()
+    assert revenue["commissionRate"] == 0.15
+
+
+def test_admin_settings_reject_bad_rate_and_key() -> None:
+    admin = {"X-Admin-Key": SECRET}
+    assert (
+        client.put(
+            "/api/admin/settings", json={"commissionRate": 0.9}, headers=admin
+        ).status_code
+        == 422
+    )
+    assert (
+        client.put(
+            "/api/admin/settings", json={"commissionRate": -0.1}, headers=admin
+        ).status_code
+        == 422
+    )
+    assert (
+        client.put("/api/admin/settings", json={"commissionRate": 0.2}).status_code
+        == 403
+    )
+    assert client.get("/api/admin/settings", headers=admin).json() == {
+        "commissionRate": DEFAULT_COMMISSION_RATE
+    }

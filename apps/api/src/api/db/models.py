@@ -204,3 +204,12 @@ class Booking(Base):
     commission_krw: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PlatformSetting(Base):
+    """어드민이 바꾸는 플랫폼 설정. 행은 하나(id=1)다. 없으면 기본값을 쓴다."""
+
+    __tablename__ = "platform_setting"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    commission_rate: Mapped[float] = mapped_column(Float)

@@ -23,12 +23,18 @@ from api.booking.schemas import (
     CreateBookingRequest,
     DayRevenue,
     PlaceRevenue,
+    PlatformSettings,
     RevenueSummary,
 )
 from api.db.engine import API_ROOT, get_engine, session_factory
 from api.db.models import Booking as BookingRow
+from api.db.models import PlatformSetting
 from api.db.seed import migrate
-from api.domain.booking import COMMISSION_RATE, booking_total_krw, commission_krw
+from api.domain.booking import (
+    DEFAULT_COMMISSION_RATE,
+    booking_total_krw,
+    commission_krw,
+)
 from api.domain.catalog import Catalog, get_catalog
 
 
@@ -151,7 +157,7 @@ class BookingService:
             time_slot=req.time_slot,
             people=req.people,
             total_krw=total,
-            commission_krw=commission_krw(total),
+            commission_krw=commission_krw(total, self.settings().commission_rate),
             status="requested",
             created_at=datetime.now(UTC),
         )
@@ -161,6 +167,23 @@ class BookingService:
             booking = self._to_model(row)
         self.broker.publish(booking)
         return BookingReceipt(id=booking.id, status="requested", total_krw=total)
+
+    def settings(self) -> PlatformSettings:
+        with self.sessions() as session:
+            row = session.get(PlatformSetting, 1)
+            rate = row.commission_rate if row else DEFAULT_COMMISSION_RATE
+        return PlatformSettings(commission_rate=rate)
+
+    def update_settings(self, settings: PlatformSettings) -> PlatformSettings:
+        with self.sessions.begin() as session:
+            row = session.get(PlatformSetting, 1)
+            if row is None:
+                session.add(
+                    PlatformSetting(id=1, commission_rate=settings.commission_rate)
+                )
+            else:
+                row.commission_rate = settings.commission_rate
+        return settings
 
     def watch(self, place_id: str) -> AsyncIterator[Booking]:
         """이 병원에 새로 들어오는 예약. 연결이 끊기면 구독을 지운다."""
@@ -225,7 +248,7 @@ class BookingService:
             for day, v in sorted(days.items())
         ]
         return RevenueSummary(
-            commission_rate=COMMISSION_RATE,
+            commission_rate=self.settings().commission_rate,
             bookings=len(rows),
             requested=counts["requested"],
             confirmed=counts["confirmed"],

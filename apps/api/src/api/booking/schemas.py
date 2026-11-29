@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 from pydantic.alias_generators import to_camel
 
+from api.domain.booking import MAX_COMMISSION_RATE
+
 TimeSlot = Literal["any", "morning", "afternoon", "evening"]
 BookingStatus = Literal["requested", "confirmed", "cancelled"]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -109,3 +111,9 @@ class NewBookingEvent(ApiModel):
 PartnerStreamEvent = Annotated[
     StreamReadyEvent | NewBookingEvent, Field(discriminator="type")
 ]
+
+
+class PlatformSettings(ApiModel):
+    """수수료율(0~0.5). 바꾸면 새로 들어오는 예약부터 적용한다."""
+
+    commission_rate: float = Field(ge=0, le=MAX_COMMISSION_RATE)
