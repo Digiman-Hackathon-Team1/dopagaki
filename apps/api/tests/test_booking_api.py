@@ -77,7 +77,9 @@ def test_booking_flow_counts_commission_on_confirmed_only() -> None:
         "id": receipt["id"],
         "status": "requested",
         "totalKrw": unit_krw * 2,
+        "guestToken": receipt["guestToken"],
     }
+    assert receipt["guestToken"]
     _book(place_id, menu_id)
 
     key = _partner_key(place_id)
@@ -255,3 +257,27 @@ def test_admin_settings_reject_bad_rate_and_key() -> None:
     assert client.get("/api/admin/settings", headers=admin).json() == {
         "commissionRate": DEFAULT_COMMISSION_RATE
     }
+
+
+def test_guest_sees_own_booking_status_with_token_only() -> None:
+    place_id, menu_id, _ = _place_and_menu()
+    receipt = _book(place_id, menu_id)
+    other = _book(place_id, menu_id)
+    url = f"/api/bookings/{receipt['id']}"
+
+    res = client.get(url, params={"token": receipt["guestToken"]})
+    assert res.json() == {"id": receipt["id"], "status": "requested"}
+
+    client.patch(
+        f"/api/partner/{place_id}/bookings/{receipt['id']}",
+        json={"status": "confirmed"},
+        headers={"X-Partner-Key": _partner_key(place_id)},
+    )
+    res = client.get(url, params={"token": receipt["guestToken"]})
+    assert res.json()["status"] == "confirmed"
+
+    # 다른 예약의 토큰, 토큰 없음, 없는 예약은 상태를 내주지 않는다.
+    assert client.get(url, params={"token": other["guestToken"]}).status_code == 403
+    assert client.get(url).status_code == 422
+    missing = client.get("/api/bookings/99999", params={"token": "x"})
+    assert missing.status_code == 403

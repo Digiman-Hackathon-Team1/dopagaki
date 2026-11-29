@@ -170,6 +170,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bookings/{booking_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Guest Booking
+         * @description 손님이 예약할 때 받은 토큰으로 자기 예약 상태(요청·확정·취소)를 다시 본다.
+         */
+        get: operations["getGuestBooking"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/partner/{place_id}/bookings": {
         parameters: {
             query?: never;
@@ -467,6 +487,11 @@ export interface components {
             status: "requested" | "confirmed" | "cancelled";
             /** Totalkrw */
             totalKrw: number;
+            /**
+             * Guesttoken
+             * @description 손님이 이 예약 상태를 다시 조회할 때 쓰는 토큰. 백오피스가 설정되지 않았으면 null
+             */
+            guestToken?: string | null;
         };
         /** BundleCard */
         BundleCard: {
@@ -957,6 +982,19 @@ export interface components {
             bankJa: string;
             /** Sourceurl */
             sourceUrl: string;
+        };
+        /**
+         * GuestBookingStatus
+         * @description 손님이 자기 예약 상태를 확인할 때 돌려주는 값. 개인정보는 넣지 않는다.
+         */
+        GuestBookingStatus: {
+            /** Id */
+            id: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "requested" | "confirmed" | "cancelled";
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2264,6 +2302,60 @@ export interface operations {
             };
             /** @description 병원에 없는 시술 */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getGuestBooking: {
+        parameters: {
+            query: {
+                token: string;
+            };
+            header?: never;
+            path: {
+                booking_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestBookingStatus"];
+                };
+            };
+            /** @description 키가 맞지 않음 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 없는 예약 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description BACKOFFICE_KEY가 설정되지 않음 */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

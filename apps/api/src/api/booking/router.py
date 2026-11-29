@@ -11,6 +11,7 @@ from api.booking.schemas import (
     BookingList,
     BookingReceipt,
     CreateBookingRequest,
+    GuestBookingStatus,
     NewBookingEvent,
     PartnerStreamEvent,
     PlatformSettings,
@@ -84,6 +85,25 @@ def create_booking(body: CreateBookingRequest, service: Service) -> BookingRecei
         raise HTTPException(404, "없는 병원") from None
     except UnknownMenuForPlaceError:
         raise HTTPException(422, "병원에 없는 시술") from None
+
+
+@router.get(
+    "/bookings/{booking_id}",
+    operation_id="getGuestBooking",
+    responses={**AUTH_RESPONSES, 404: {"description": "없는 예약"}},
+)
+def get_guest_booking(
+    booking_id: int, token: str, service: Service
+) -> GuestBookingStatus:
+    """손님이 예약할 때 받은 토큰으로 자기 예약 상태(요청·확정·취소)를 다시 본다."""
+    try:
+        return service.guest_status(booking_id, token)
+    except BackofficeClosedError:
+        raise HTTPException(503, "백오피스가 설정되지 않았다") from None
+    except ForbiddenError:
+        raise HTTPException(403, "토큰이 맞지 않는다") from None
+    except UnknownBookingError:
+        raise HTTPException(404, "없는 예약") from None
 
 
 @router.get(
