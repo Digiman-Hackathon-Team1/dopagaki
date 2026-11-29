@@ -3,6 +3,7 @@ import { EventSourceParserStream } from 'eventsource-parser/stream';
 import { Bell, BellOff, CalendarCheck, Copy, KeyRound, Percent, RefreshCw } from 'lucide-react';
 import { api, type Schemas } from '@repo/api-client';
 import { formatKrw } from '@/lib/calc.ts';
+import { places } from '@/data/prices.json';
 
 // 병원 예약 확인(?view=partner&place=<id>#key=<키>)과 어드민 매출(?view=admin) 화면.
 // 일본 쪽에 소개하는 데모라 기본은 일본어, 머리의 버튼이나 ?lang=ko로 한국어로 바꾼다.
@@ -300,7 +301,13 @@ export function PartnerBookingsView({ placeId }: { placeId: string }) {
   };
 
   const first = items?.[0];
-  const name = first ? tx(first.placeNameJa, first.placeNameKo) : placeId;
+  // 예약이 아직 없어도 병원 이름을 보이도록 web 데이터에서 먼저 찾는다.
+  const place = places.find((p) => p.id === placeId);
+  const name = place
+    ? tx(place.nameJa, place.nameKo)
+    : first
+      ? tx(first.placeNameJa, first.placeNameKo)
+      : placeId;
   const shown = (items ?? []).filter((b) => filter === 'all' || b.status === filter);
   const waiting = (items ?? []).filter((b) => b.status === 'requested').length;
 
