@@ -4,22 +4,54 @@ import { Bell, BellOff, CalendarCheck, Copy, KeyRound, Percent, RefreshCw } from
 import { api, type Schemas } from '@repo/api-client';
 import { formatKrw } from '@/lib/calc.ts';
 
-// 병원 예약 확인(?view=partner&place=<id>#key=<키>)과 어드민 매출(?view=admin) 화면. 한국어만 쓴다.
+// 병원 예약 확인(?view=partner&place=<id>#key=<키>)과 어드민 매출(?view=admin) 화면.
+// 일본 쪽에 소개하는 데모라 기본은 일본어, 머리의 버튼이나 ?lang=ko로 한국어로 바꾼다.
 
 type Booking = Schemas['Booking'];
 type Status = Booking['status'];
 
-const STATUS_LABEL: Record<Status, string> = {
-  requested: '확인 대기',
-  confirmed: '확정',
-  cancelled: '취소'
+type Lang = 'ja' | 'ko';
+type Tx = (ja: string, ko: string) => string;
+
+const STATUS_LABEL: Record<Status, [string, string]> = {
+  requested: ['確認待ち', '확인 대기'],
+  confirmed: ['確定', '확정'],
+  cancelled: ['キャンセル', '취소']
 };
-const SLOT_LABEL: Record<Booking['timeSlot'], string> = {
-  any: '시간 무관',
-  morning: '오전',
-  afternoon: '오후',
-  evening: '저녁'
+const SLOT_LABEL: Record<Booking['timeSlot'], [string, string]> = {
+  any: ['時間指定なし', '시간 무관'],
+  morning: ['午前', '오전'],
+  afternoon: ['午後', '오후'],
+  evening: ['夕方', '저녁']
 };
+const LANG_STORE = 'dopa-backoffice-lang';
+
+function readLang(): Lang {
+  const fromUrl = new URLSearchParams(window.location.search).get('lang');
+  if (fromUrl === 'ko' || fromUrl === 'ja') return fromUrl;
+  try {
+    return localStorage.getItem(LANG_STORE) === 'ko' ? 'ko' : 'ja';
+  } catch {
+    return 'ja';
+  }
+}
+
+function useLang(): [Lang, (lang: Lang) => void, Tx] {
+  const [lang, setLang] = useState<Lang>(readLang);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+  const change = (next: Lang) => {
+    setLang(next);
+    try {
+      localStorage.setItem(LANG_STORE, next);
+    } catch {
+      // 저장 못 해도 이번 화면에서는 쓴다.
+    }
+  };
+  return [lang, change, (ja, ko) => (lang === 'ja' ? ja : ko)];
+}
+
 const KEY_STORE = 'dopa-backoffice-key';
 const SOUND_STORE = 'dopa-backoffice-sound';
 
@@ -76,14 +108,14 @@ function saveKey(scope: string, key: string) {
   }
 }
 
-function errorText(status: number | undefined): string {
-  if (status === 403) return '키가 맞지 않아요.';
-  if (status === 503) return '서버에 BACKOFFICE_KEY가 설정되지 않았어요.';
-  if (status === 404) return '없는 병원이에요.';
-  return '불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.';
+function errorText(status: number | undefined, tx: Tx): string {
+  if (status === 403) return tx('キーが正しくありません。', '키가 맞지 않아요.');
+  if (status === 503) return tx('サーバーに BACKOFFICE_KEY が設定されていません。', '서버에 BACKOFFICE_KEY가 설정되지 않았어요.');
+  if (status === 404) return tx('このクリニックは見つかりません。', '없는 병원이에요.');
+  return tx('読み込めませんでした。しばらくしてからもう一度お試しください。', '불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.');
 }
 
-function KeyForm({ label, onSubmit }: { label: string; onSubmit: (key: string) => void }) {
+function KeyForm({ label, tx, onSubmit }: { label: string; tx: Tx; onSubmit: (key: string) => void }) {
   const [value, setValue] = useState('');
   return (
     <form
@@ -104,17 +136,45 @@ function KeyForm({ label, onSubmit }: { label: string; onSubmit: (key: string) =
         />
       </label>
       <button type="submit" className="dopa-book-submit">
-        열기
+        {tx('開く', '열기')}
       </button>
     </form>
   );
 }
 
-function Shell({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
+function Shell({
+  title,
+  sub,
+  lang,
+  onLang,
+  children
+}: {
+  title: string;
+  sub: string;
+  lang: Lang;
+  onLang: (lang: Lang) => void;
+  children: React.ReactNode;
+}) {
   return (
     <main className="bo-page">
       <header className="bo-head">
-        <p className="bo-eyebrow">DOPAGAKI · BACKOFFICE</p>
+        <div className="bo-head-top">
+          <p className="bo-eyebrow">DOPAGAKI · BACKOFFICE</p>
+          <div className="bo-lang" role="group" aria-label="Language">
+            {(['ja', 'ko'] as const).map((l) => (
+              <button
+                key={l}
+                type="button"
+                lang={l}
+                aria-pressed={lang === l}
+                className={`bo-lang-btn${lang === l ? ' is-on' : ''}`}
+                onClick={() => onLang(l)}
+              >
+                {l === 'ja' ? '日本語' : '한국어'}
+              </button>
+            ))}
+          </div>
+        </div>
         <h1>{title}</h1>
         <p className="bo-sub">{sub}</p>
       </header>
@@ -124,6 +184,7 @@ function Shell({ title, sub, children }: { title: string; sub: string; children:
 }
 
 export function PartnerBookingsView({ placeId }: { placeId: string }) {
+  const [lang, setLang, tx] = useLang();
   const scope = `partner:${placeId}`;
   const [key, setKey] = useState(() => readKey(scope));
   const [items, setItems] = useState<Booking[] | null>(null);
@@ -142,7 +203,7 @@ export function PartnerBookingsView({ placeId }: { placeId: string }) {
       params: { path: { place_id: placeId }, header: { 'X-Partner-Key': key } }
     });
     if (!data) {
-      setError(errorText(response.status));
+      setError(errorText(response.status, tx));
       return;
     }
     saveKey(scope, key);
@@ -207,8 +268,9 @@ export function PartnerBookingsView({ placeId }: { placeId: string }) {
   }, [sound]);
 
   useEffect(() => {
-    document.title = fresh.length > 0 ? `(${fresh.length}) 새 예약 · 도파가키` : '예약 확인 · 도파가키';
-  }, [fresh.length]);
+    const base = tx('予約確認 · ドパガキ', '예약 확인 · 도파가키');
+    document.title = fresh.length > 0 ? `(${fresh.length}) ${tx('新しい予約', '새 예약')} · ${base}` : base;
+  }, [fresh.length, lang]);
 
   const toggleSound = () => {
     const next = !sound;
@@ -230,28 +292,37 @@ export function PartnerBookingsView({ placeId }: { placeId: string }) {
       body: { status }
     });
     if (!data) {
-      setError(errorText(response.status));
+      setError(errorText(response.status, tx));
       return;
     }
     setItems((prev) => prev?.map((b) => (b.id === id ? data : b)) ?? null);
     setFresh((prev) => prev.filter((x) => x !== id));
   };
 
-  const name = items?.[0]?.placeNameKo ?? placeId;
+  const first = items?.[0];
+  const name = first ? tx(first.placeNameJa, first.placeNameKo) : placeId;
   const shown = (items ?? []).filter((b) => filter === 'all' || b.status === filter);
   const waiting = (items ?? []).filter((b) => b.status === 'requested').length;
 
   return (
-    <Shell title={`${name} 예약 확인`} sub="도파가키에서 들어온 예약 요청이에요. 확정하면 손님에게 연락해 주세요.">
+    <Shell
+      lang={lang}
+      onLang={setLang}
+      title={tx(`${name} 予約確認`, `${name} 예약 확인`)}
+      sub={tx(
+        'ドパガキから届いた予約リクエストです。確定したらお客様にご連絡ください。',
+        '도파가키에서 들어온 예약 요청이에요. 확정하면 손님에게 연락해 주세요.'
+      )}
+    >
       {!key || (error && !items) ? (
         <>
           {error && <p className="bo-error">{error}</p>}
-          <KeyForm label="병원 예약 확인 키" onSubmit={setKey} />
+          <KeyForm label={tx('クリニック用キー', '병원 예약 확인 키')} tx={tx} onSubmit={setKey} />
         </>
       ) : (
         <>
           <div className="bo-toolbar">
-            <div className="bo-chips" role="tablist" aria-label="상태">
+            <div className="bo-chips" role="tablist" aria-label={tx('ステータス', '상태')}>
               {(['all', 'requested', 'confirmed', 'cancelled'] as const).map((s) => (
                 <button
                   key={s}
@@ -261,7 +332,7 @@ export function PartnerBookingsView({ placeId }: { placeId: string }) {
                   className={`bo-chip${filter === s ? ' is-on' : ''}`}
                   onClick={() => setFilter(s)}
                 >
-                  {s === 'all' ? '전체' : STATUS_LABEL[s]}
+                  {s === 'all' ? tx('すべて', '전체') : tx(...STATUS_LABEL[s])}
                   {s === 'requested' && waiting > 0 && <b className="bo-badge">{waiting}</b>}
                 </button>
               ))}
@@ -269,30 +340,30 @@ export function PartnerBookingsView({ placeId }: { placeId: string }) {
             <div className="bo-tools">
               <span className={`bo-live${live ? ' is-on' : ''}`}>
                 <i aria-hidden="true" />
-                {live ? '실시간' : '연결 중'}
+                {live ? tx('リアルタイム', '실시간') : tx('接続中', '연결 중')}
               </span>
               <button
                 type="button"
                 className="bo-icon-btn"
-                aria-label={sound ? '알림음 끄기' : '알림음 켜기'}
+                aria-label={sound ? tx('通知音をオフ', '알림음 끄기') : tx('通知音をオン', '알림음 켜기')}
                 aria-pressed={sound}
                 onClick={toggleSound}
               >
                 {sound ? <Bell size={15} strokeWidth={2.2} /> : <BellOff size={15} strokeWidth={2.2} />}
               </button>
-              <button type="button" className="bo-icon-btn" aria-label="새로고침" onClick={() => void load()}>
+              <button type="button" className="bo-icon-btn" aria-label={tx('更新', '새로고침')} onClick={() => void load()}>
                 <RefreshCw size={15} strokeWidth={2.2} />
               </button>
             </div>
           </div>
           {error && <p className="bo-error">{error}</p>}
           <p className="bo-sr" aria-live="polite">
-            {fresh.length > 0 ? `새 예약 요청 ${fresh.length}건` : ''}
+            {fresh.length > 0 ? tx(`新しい予約リクエスト ${fresh.length}件`, `새 예약 요청 ${fresh.length}건`) : ''}
           </p>
           {items === null ? (
-            <p className="bo-empty">불러오는 중…</p>
+            <p className="bo-empty">{tx('読み込み中…', '불러오는 중…')}</p>
           ) : shown.length === 0 ? (
-            <p className="bo-empty">예약 요청이 없어요.</p>
+            <p className="bo-empty">{tx('予約リクエストはまだありません。', '예약 요청이 없어요.')}</p>
           ) : (
             <ul className="bo-list">
               {shown.map((b) => (
@@ -300,33 +371,38 @@ export function PartnerBookingsView({ placeId }: { placeId: string }) {
                   <div className="bo-card-top">
                     <span className="bo-date num">
                       <CalendarCheck size={14} strokeWidth={2.2} aria-hidden="true" />
-                      {b.visitDate} · {SLOT_LABEL[b.timeSlot]}
+                      {b.visitDate} · {tx(...SLOT_LABEL[b.timeSlot])}
                     </span>
                     <span className="bo-tags">
                       {fresh.includes(b.id) && <span className="bo-new">NEW</span>}
-                      <span className={`bo-status is-${b.status}`}>{STATUS_LABEL[b.status]}</span>
+                      <span className={`bo-status is-${b.status}`}>{tx(...STATUS_LABEL[b.status])}</span>
                     </span>
                   </div>
                   <strong className="bo-guest">
-                    {b.guestName} <small>{b.people}명</small>
+                    {b.guestName} <small>{tx(`${b.people}名`, `${b.people}명`)}</small>
                   </strong>
-                  <p className="bo-meta">{b.menuNamesKo.join(' + ')}</p>
-                  <p className="bo-meta">연락처 {b.contact}</p>
+                  <p className="bo-meta">{(lang === 'ja' ? b.menuNamesJa : b.menuNamesKo).join(' + ')}</p>
+                  <p className="bo-meta">
+                    {tx('連絡先', '연락처')} {b.contact}
+                  </p>
                   <p className="bo-total num">
-                    예상 금액 {formatKrw(b.totalKrw)}
-                    <small> · 요청 #{b.id}</small>
+                    {tx('予定金額', '예상 금액')} {formatKrw(b.totalKrw)}
+                    <small>
+                      {' '}
+                      · {tx('リクエスト', '요청')} #{b.id}
+                    </small>
                   </p>
                   {b.status === 'requested' && (
                     <div className="bo-actions">
                       <button type="button" className="dopa-book-submit" onClick={() => void setStatus(b.id, 'confirmed')}>
-                        예약 확정
+                        {tx('予約を確定', '예약 확정')}
                       </button>
                       <button
                         type="button"
                         className="dopa-rect-outline-btn"
                         onClick={() => void setStatus(b.id, 'cancelled')}
                       >
-                        거절
+                        {tx('お断り', '거절')}
                       </button>
                     </div>
                   )}
@@ -336,7 +412,7 @@ export function PartnerBookingsView({ placeId }: { placeId: string }) {
                       className="dopa-rect-outline-btn"
                       onClick={() => void setStatus(b.id, 'cancelled')}
                     >
-                      예약 취소
+                      {tx('予約をキャンセル', '예약 취소')}
                     </button>
                   )}
                 </li>
@@ -357,7 +433,17 @@ function partnerLink(placeId: string, key: string): string {
 }
 
 // 수수료율 설정. 화면은 %로 받고 API에는 비율(0.1)로 보낸다.
-function CommissionSettings({ adminKey, rate, onSaved }: { adminKey: string; rate: number; onSaved: () => void }) {
+function CommissionSettings({
+  adminKey,
+  rate,
+  tx,
+  onSaved
+}: {
+  adminKey: string;
+  rate: number;
+  tx: Tx;
+  onSaved: () => void;
+}) {
   const [pct, setPct] = useState(() => String(Math.round(rate * 1000) / 10));
   const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const value = Number(pct);
@@ -377,7 +463,7 @@ function CommissionSettings({ adminKey, rate, onSaved }: { adminKey: string; rat
   return (
     <section className="bo-sec">
       <div className="bo-sec-head">
-        <h2>수수료 설정</h2>
+        <h2>{tx('手数料の設定', '수수료 설정')}</h2>
       </div>
       <form
         className="bo-rate-form"
@@ -387,7 +473,7 @@ function CommissionSettings({ adminKey, rate, onSaved }: { adminKey: string; rat
         }}
       >
         <label className="bo-rate-field">
-          <span>확정 예약 금액 대비</span>
+          <span>{tx('確定した予約金額に対して', '확정 예약 금액 대비')}</span>
           <span className="bo-rate-input">
             <input
               type="number"
@@ -406,23 +492,27 @@ function CommissionSettings({ adminKey, rate, onSaved }: { adminKey: string; rat
           </span>
         </label>
         <button type="submit" className="dopa-book-submit" disabled={!changed || state === 'saving'}>
-          {state === 'saving' ? '저장 중…' : '저장'}
+          {state === 'saving' ? tx('保存中…', '저장 중…') : tx('保存', '저장')}
         </button>
       </form>
       <p className={`bo-rate-note${!valid || state === 'error' ? ' is-error' : ''}`} role="status">
         {!valid
-          ? '0~50% 사이로 넣어 주세요.'
+          ? tx('0〜50%の間で入力してください。', '0~50% 사이로 넣어 주세요.')
           : state === 'error'
-            ? '저장하지 못했어요. 다시 시도해 주세요.'
+            ? tx('保存できませんでした。もう一度お試しください。', '저장하지 못했어요. 다시 시도해 주세요.')
             : state === 'saved'
-              ? '저장했어요. 새로 들어오는 예약부터 적용돼요.'
-              : '바꾸면 새로 들어오는 예약부터 적용돼요. 이미 들어온 예약의 수수료는 그대로예요.'}
+              ? tx('保存しました。これから届く予約から適用されます。', '저장했어요. 새로 들어오는 예약부터 적용돼요.')
+              : tx(
+                  '変更すると、これから届く予約から適用されます。すでに届いた予約の手数料は変わりません。',
+                  '바꾸면 새로 들어오는 예약부터 적용돼요. 이미 들어온 예약의 수수료는 그대로예요.'
+                )}
       </p>
     </section>
   );
 }
 
 export function AdminRevenueView() {
+  const [lang, setLang, tx] = useLang();
   const [key, setKey] = useState(() => readKey('admin'));
   const [data, setData] = useState<Schemas['RevenueSummary'] | null>(null);
   const [error, setError] = useState('');
@@ -434,7 +524,7 @@ export function AdminRevenueView() {
       params: { header: { 'X-Admin-Key': key } }
     });
     if (!data) {
-      setError(errorText(response.status));
+      setError(errorText(response.status, tx));
       return;
     }
     saveKey('admin', key);
@@ -446,35 +536,51 @@ export function AdminRevenueView() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    document.title = tx('売上 · ドパガキ', '플랫폼 매출 · 도파가키');
+  }, [lang]);
+
   const maxDay = Math.max(1, ...(data?.byDay ?? []).map((d) => d.commissionKrw));
   const ratePct = data ? Math.round(data.commissionRate * 1000) / 10 : 0;
 
   return (
-    <Shell title="플랫폼 매출" sub={data ? `지금 수수료율은 확정된 예약 금액의 ${ratePct}%예요.` : '예약 수수료로 들어오는 플랫폼 매출이에요.'}>
+    <Shell
+      lang={lang}
+      onLang={setLang}
+      title={tx('プラットフォーム売上', '플랫폼 매출')}
+      sub={
+        data
+          ? tx(
+              `現在の手数料率は、確定した予約金額の${ratePct}%です。`,
+              `지금 수수료율은 확정된 예약 금액의 ${ratePct}%예요.`
+            )
+          : tx('予約手数料によるプラットフォームの売上です。', '예약 수수료로 들어오는 플랫폼 매출이에요.')
+      }
+    >
       {!key || (error && !data) ? (
         <>
           {error && <p className="bo-error">{error}</p>}
-          <KeyForm label="어드민 키" onSubmit={setKey} />
+          <KeyForm label={tx('管理者キー', '어드민 키')} tx={tx} onSubmit={setKey} />
         </>
       ) : !data ? (
-        <p className="bo-empty">불러오는 중…</p>
+        <p className="bo-empty">{tx('読み込み中…', '불러오는 중…')}</p>
       ) : (
         <>
-          <section className="bo-kpis" aria-label="요약">
+          <section className="bo-kpis" aria-label={tx('概要', '요약')}>
             <div className="bo-kpi is-accent">
-              <span>플랫폼 수수료</span>
+              <span>{tx('プラットフォーム手数料', '플랫폼 수수료')}</span>
               <strong className="num">{formatKrw(data.commissionKrw)}</strong>
             </div>
             <div className="bo-kpi">
-              <span>확정 예약 금액</span>
+              <span>{tx('確定した予約金額', '확정 예약 금액')}</span>
               <strong className="num">{formatKrw(data.grossKrw)}</strong>
             </div>
             <div className="bo-kpi">
-              <span>전체 예약</span>
-              <strong className="num">{data.bookings}건</strong>
+              <span>{tx('予約数', '전체 예약')}</span>
+              <strong className="num">{tx(`${data.bookings}件`, `${data.bookings}건`)}</strong>
             </div>
             <div className="bo-kpi">
-              <span>확정 · 대기 · 취소</span>
+              <span>{tx('確定 · 確認待ち · キャンセル', '확정 · 대기 · 취소')}</span>
               <strong className="num">
                 {data.confirmed} · {data.requested} · {data.cancelled}
               </strong>
@@ -484,18 +590,19 @@ export function AdminRevenueView() {
           <CommissionSettings
             adminKey={key}
             rate={data.commissionRate}
+            tx={tx}
             onSaved={() => void load()}
           />
 
           <section className="bo-sec">
             <div className="bo-sec-head">
-              <h2>일별 수수료</h2>
-              <button type="button" className="bo-icon-btn" aria-label="새로고침" onClick={() => void load()}>
+              <h2>{tx('日別の手数料', '일별 수수료')}</h2>
+              <button type="button" className="bo-icon-btn" aria-label={tx('更新', '새로고침')} onClick={() => void load()}>
                 <RefreshCw size={15} strokeWidth={2.2} />
               </button>
             </div>
             {data.byDay.length === 0 ? (
-              <p className="bo-empty">아직 예약이 없어요.</p>
+              <p className="bo-empty">{tx('まだ予約はありません。', '아직 예약이 없어요.')}</p>
             ) : (
               <ul className="bo-bars">
                 {data.byDay.map((d) => (
@@ -505,7 +612,7 @@ export function AdminRevenueView() {
                       <span className="bo-bar" style={{ width: `${(d.commissionKrw / maxDay) * 100}%` }} />
                     </span>
                     <span className="bo-bar-value num">
-                      {formatKrw(d.commissionKrw)} <small>{d.bookings}건</small>
+                      {formatKrw(d.commissionKrw)} <small>{tx(`${d.bookings}件`, `${d.bookings}건`)}</small>
                     </span>
                   </li>
                 ))}
@@ -515,29 +622,29 @@ export function AdminRevenueView() {
 
           <section className="bo-sec">
             <div className="bo-sec-head">
-              <h2>병원별</h2>
+              <h2>{tx('クリニック別', '병원별')}</h2>
             </div>
             {data.byPlace.length === 0 ? (
-              <p className="bo-empty">아직 예약이 없어요.</p>
+              <p className="bo-empty">{tx('まだ予約はありません。', '아직 예약이 없어요.')}</p>
             ) : (
               <div className="bo-table-wrap">
                 <table className="bo-table">
                   <thead>
                     <tr>
-                      <th scope="col">병원</th>
-                      <th scope="col">예약</th>
-                      <th scope="col">확정</th>
-                      <th scope="col">확정 금액</th>
-                      <th scope="col">수수료</th>
+                      <th scope="col">{tx('クリニック', '병원')}</th>
+                      <th scope="col">{tx('予約', '예약')}</th>
+                      <th scope="col">{tx('確定', '확정')}</th>
+                      <th scope="col">{tx('確定金額', '확정 금액')}</th>
+                      <th scope="col">{tx('手数料', '수수료')}</th>
                       <th scope="col">
-                        <span className="sr-only">병원 링크</span>
+                        <span className="sr-only">{tx('クリニック用リンク', '병원 링크')}</span>
                       </th>
                     </tr>
                   </thead>
                   <tbody>
                     {data.byPlace.map((p) => (
                       <tr key={p.placeId}>
-                        <th scope="row">{p.placeNameKo}</th>
+                        <th scope="row">{tx(p.placeNameJa, p.placeNameKo)}</th>
                         <td className="num">{p.bookings}</td>
                         <td className="num">{p.confirmed}</td>
                         <td className="num">{formatKrw(p.grossKrw)}</td>
@@ -555,7 +662,7 @@ export function AdminRevenueView() {
                             }}
                           >
                             <Copy size={12} strokeWidth={2.2} aria-hidden="true" />
-                            {copied === p.placeId ? '복사됨' : '병원 링크'}
+                            {copied === p.placeId ? tx('コピーしました', '복사됨') : tx('クリニック用リンク', '병원 링크')}
                           </button>
                         </td>
                       </tr>

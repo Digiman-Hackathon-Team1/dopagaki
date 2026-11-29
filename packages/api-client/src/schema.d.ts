@@ -313,6 +313,8 @@ export interface components {
             menuIds: string[];
             /** Menunamesko */
             menuNamesKo: string[];
+            /** Menunamesja */
+            menuNamesJa: string[];
             /** Guestname */
             guestName: string;
             /** Contact */
@@ -1188,6 +1190,8 @@ export interface components {
             placeId: string;
             /** Placenameko */
             placeNameKo: string;
+            /** Placenameja */
+            placeNameJa: string;
             /** Bookings */
             bookings: number;
             /** Confirmed */
