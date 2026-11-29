@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from api.agent.router import router as agent_router
 from api.agent.service import warm_up
+from api.booking.router import router as booking_router
 from api.pricing.router import router as pricing_router
 
 # api.* 로거의 INFO 로그(턴 시간 등, 설계 문서 6장 관측)를 서버 출력에 남긴다. uvicorn은 자기 로거만 설정해,
@@ -41,6 +42,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="API", lifespan=lifespan)
 app.include_router(agent_router)
 app.include_router(pricing_router)
+app.include_router(booking_router)
 
 
 class Health(BaseModel):

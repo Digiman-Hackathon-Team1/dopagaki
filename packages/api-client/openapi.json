@@ -527,6 +527,475 @@
         }
       }
     },
+    "/api/bookings": {
+      "post": {
+        "tags": [
+          "booking"
+        ],
+        "summary": "Create Booking",
+        "operationId": "createBooking",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBookingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingReceipt"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "없는 병원"
+          },
+          "422": {
+            "description": "병원에 없는 시술"
+          }
+        }
+      }
+    },
+    "/api/partner/{place_id}/bookings": {
+      "get": {
+        "tags": [
+          "booking"
+        ],
+        "summary": "List Partner Bookings",
+        "operationId": "listPartnerBookings",
+        "parameters": [
+          {
+            "name": "place_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Place Id"
+            }
+          },
+          {
+            "name": "X-Partner-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Partner-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "키가 맞지 않음"
+          },
+          "503": {
+            "description": "BACKOFFICE_KEY가 설정되지 않음"
+          },
+          "404": {
+            "description": "없는 병원"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/partner/{place_id}/bookings/stream": {
+      "get": {
+        "tags": [
+          "booking"
+        ],
+        "summary": "Stream Partner Bookings",
+        "description": "ready 다음, 새 예약 요청이 들어올 때마다 booking을 보낸다. 연결 동안 계속 열려 있다.",
+        "operationId": "streamPartnerBookings",
+        "parameters": [
+          {
+            "name": "place_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Place Id"
+            }
+          },
+          {
+            "name": "X-Partner-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Partner-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "string",
+                      "contentMediaType": "application/json",
+                      "contentSchema": {
+                        "oneOf": [
+                          {
+                            "$ref": "#/components/schemas/StreamReadyEvent"
+                          },
+                          {
+                            "$ref": "#/components/schemas/NewBookingEvent"
+                          }
+                        ],
+                        "discriminator": {
+                          "propertyName": "type",
+                          "mapping": {
+                            "ready": "#/components/schemas/StreamReadyEvent",
+                            "booking": "#/components/schemas/NewBookingEvent"
+                          }
+                        },
+                        "title": "Streamitem Streampartnerbookings"
+                      }
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "키가 맞지 않음"
+          },
+          "503": {
+            "description": "BACKOFFICE_KEY가 설정되지 않음"
+          },
+          "404": {
+            "description": "없는 병원"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/partner/{place_id}/bookings/{booking_id}": {
+      "patch": {
+        "tags": [
+          "booking"
+        ],
+        "summary": "Update Partner Booking",
+        "operationId": "updatePartnerBooking",
+        "parameters": [
+          {
+            "name": "place_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Place Id"
+            }
+          },
+          {
+            "name": "booking_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Booking Id"
+            }
+          },
+          {
+            "name": "X-Partner-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Partner-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBookingStatusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booking"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "키가 맞지 않음"
+          },
+          "503": {
+            "description": "BACKOFFICE_KEY가 설정되지 않음"
+          },
+          "404": {
+            "description": "없는 예약"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/revenue": {
+      "get": {
+        "tags": [
+          "booking"
+        ],
+        "summary": "Get Admin Revenue",
+        "operationId": "getAdminRevenue",
+        "parameters": [
+          {
+            "name": "X-Admin-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Admin-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevenueSummary"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "키가 맞지 않음"
+          },
+          "503": {
+            "description": "BACKOFFICE_KEY가 설정되지 않음"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/settings": {
+      "get": {
+        "tags": [
+          "booking"
+        ],
+        "summary": "Get Admin Settings",
+        "operationId": "getAdminSettings",
+        "parameters": [
+          {
+            "name": "X-Admin-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Admin-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformSettings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "키가 맞지 않음"
+          },
+          "503": {
+            "description": "BACKOFFICE_KEY가 설정되지 않음"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "booking"
+        ],
+        "summary": "Update Admin Settings",
+        "description": "수수료율을 바꾼다. 이미 들어온 예약의 수수료는 그대로 둔다.",
+        "operationId": "updateAdminSettings",
+        "parameters": [
+          {
+            "name": "X-Admin-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Admin-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformSettings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "키가 맞지 않음"
+          },
+          "503": {
+            "description": "BACKOFFICE_KEY가 설정되지 않음"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "summary": "Get Health",
@@ -570,6 +1039,109 @@
         ],
         "title": "AnsweredQuestion",
         "description": "질문 묶음의 질문 하나와 사용자가 고르거나 쓴 답. 화면이 지난 대화를 다시 그릴 때 쓴다(#94)."
+      },
+      "Booking": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "placeId": {
+            "type": "string",
+            "title": "Placeid"
+          },
+          "placeNameKo": {
+            "type": "string",
+            "title": "Placenameko"
+          },
+          "placeNameJa": {
+            "type": "string",
+            "title": "Placenameja"
+          },
+          "menuIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Menuids"
+          },
+          "menuNamesKo": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Menunamesko"
+          },
+          "guestName": {
+            "type": "string",
+            "title": "Guestname"
+          },
+          "contact": {
+            "type": "string",
+            "title": "Contact"
+          },
+          "visitDate": {
+            "type": "string",
+            "format": "date",
+            "title": "Visitdate"
+          },
+          "timeSlot": {
+            "type": "string",
+            "enum": [
+              "any",
+              "morning",
+              "afternoon",
+              "evening"
+            ],
+            "title": "Timeslot"
+          },
+          "people": {
+            "type": "integer",
+            "title": "People"
+          },
+          "totalKrw": {
+            "type": "integer",
+            "title": "Totalkrw"
+          },
+          "commissionKrw": {
+            "type": "integer",
+            "title": "Commissionkrw"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "confirmed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "placeId",
+          "placeNameKo",
+          "placeNameJa",
+          "menuIds",
+          "menuNamesKo",
+          "guestName",
+          "contact",
+          "visitDate",
+          "timeSlot",
+          "people",
+          "totalKrw",
+          "commissionKrw",
+          "status",
+          "createdAt"
+        ],
+        "title": "Booking"
       },
       "BookingCard": {
         "properties": {
@@ -728,6 +1300,53 @@
         ],
         "title": "BookingChannel",
         "description": "병원 공식 예약·상담 채널 하나. web clinic-channels.ts의 링크 그대로다(FR-05)."
+      },
+      "BookingList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Booking"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "BookingList"
+      },
+      "BookingReceipt": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "confirmed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "totalKrw": {
+            "type": "integer",
+            "title": "Totalkrw"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "totalKrw"
+        ],
+        "title": "BookingReceipt",
+        "description": "예약한 사람에게 돌려주는 값. 연락처 등 개인정보는 다시 내보내지 않는다."
       },
       "BundleCard": {
         "properties": {
@@ -1614,6 +2233,93 @@
         ],
         "title": "ClinicSummary"
       },
+      "CreateBookingRequest": {
+        "properties": {
+          "placeId": {
+            "type": "string",
+            "title": "Placeid"
+          },
+          "menuIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Menuids"
+          },
+          "guestName": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Guestname"
+          },
+          "contact": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Contact"
+          },
+          "visitDate": {
+            "type": "string",
+            "format": "date",
+            "title": "Visitdate"
+          },
+          "timeSlot": {
+            "type": "string",
+            "enum": [
+              "any",
+              "morning",
+              "afternoon",
+              "evening"
+            ],
+            "title": "Timeslot",
+            "default": "any"
+          },
+          "people": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "People",
+            "default": 1
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "placeId",
+          "menuIds",
+          "guestName",
+          "contact",
+          "visitDate"
+        ],
+        "title": "CreateBookingRequest"
+      },
+      "DayRevenue": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "bookings": {
+            "type": "integer",
+            "title": "Bookings"
+          },
+          "commissionKrw": {
+            "type": "integer",
+            "title": "Commissionkrw"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "date",
+          "bookings",
+          "commissionKrw"
+        ],
+        "title": "DayRevenue"
+      },
       "Exclusion": {
         "properties": {
           "menuId": {
@@ -2128,6 +2834,70 @@
         ],
         "title": "MenuSummary"
       },
+      "NewBookingEvent": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "booking",
+            "title": "Type",
+            "default": "booking"
+          },
+          "booking": {
+            "$ref": "#/components/schemas/Booking"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "booking"
+        ],
+        "title": "NewBookingEvent",
+        "description": "새 예약 요청이 들어오면 보낸다."
+      },
+      "PlaceRevenue": {
+        "properties": {
+          "placeId": {
+            "type": "string",
+            "title": "Placeid"
+          },
+          "placeNameKo": {
+            "type": "string",
+            "title": "Placenameko"
+          },
+          "bookings": {
+            "type": "integer",
+            "title": "Bookings"
+          },
+          "confirmed": {
+            "type": "integer",
+            "title": "Confirmed"
+          },
+          "grossKrw": {
+            "type": "integer",
+            "title": "Grosskrw"
+          },
+          "commissionKrw": {
+            "type": "integer",
+            "title": "Commissionkrw"
+          },
+          "partnerKey": {
+            "type": "string",
+            "title": "Partnerkey"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "placeId",
+          "placeNameKo",
+          "bookings",
+          "confirmed",
+          "grossKrw",
+          "commissionKrw",
+          "partnerKey"
+        ],
+        "title": "PlaceRevenue"
+      },
       "PlanAlternative": {
         "properties": {
           "oneClinic": {
@@ -2610,6 +3380,23 @@
         ],
         "title": "PlanVisit",
         "description": "병원 한 곳에 한 번 가는 일정. 같은 병원에서 받는 시술은 한 번 방문으로 묶는다."
+      },
+      "PlatformSettings": {
+        "properties": {
+          "commissionRate": {
+            "type": "number",
+            "maximum": 0.5,
+            "minimum": 0.0,
+            "title": "Commissionrate"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "commissionRate"
+        ],
+        "title": "PlatformSettings",
+        "description": "수수료율(0~0.5). 바꾸면 새로 들어오는 예약부터 적용한다."
       },
       "PriceComparison": {
         "properties": {
@@ -3151,6 +3938,67 @@
         ],
         "title": "RecommendationCard"
       },
+      "RevenueSummary": {
+        "properties": {
+          "commissionRate": {
+            "type": "number",
+            "title": "Commissionrate"
+          },
+          "bookings": {
+            "type": "integer",
+            "title": "Bookings"
+          },
+          "requested": {
+            "type": "integer",
+            "title": "Requested"
+          },
+          "confirmed": {
+            "type": "integer",
+            "title": "Confirmed"
+          },
+          "cancelled": {
+            "type": "integer",
+            "title": "Cancelled"
+          },
+          "grossKrw": {
+            "type": "integer",
+            "title": "Grosskrw"
+          },
+          "commissionKrw": {
+            "type": "integer",
+            "title": "Commissionkrw"
+          },
+          "byPlace": {
+            "items": {
+              "$ref": "#/components/schemas/PlaceRevenue"
+            },
+            "type": "array",
+            "title": "Byplace"
+          },
+          "byDay": {
+            "items": {
+              "$ref": "#/components/schemas/DayRevenue"
+            },
+            "type": "array",
+            "title": "Byday"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "commissionRate",
+          "bookings",
+          "requested",
+          "confirmed",
+          "cancelled",
+          "grossKrw",
+          "commissionKrw",
+          "byPlace",
+          "byDay"
+        ],
+        "title": "RevenueSummary",
+        "description": "매출은 확정된 예약만 센다."
+      },
       "SeparatePick": {
         "properties": {
           "menuId": {
@@ -3201,6 +4049,20 @@
         ],
         "title": "SeparatePick",
         "description": "따로 받을 때 이 시술을 가장 싸게 받는 병원(search_clinics 절약액 1위와 같은 기준)."
+      },
+      "StreamReadyEvent": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "ready",
+            "title": "Type",
+            "default": "ready"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "StreamReadyEvent",
+        "description": "연결 직후 한 번 보낸다. 프록시가 첫 바이트까지 응답을 붙잡지 않게 한다."
       },
       "ThreadHistory": {
         "properties": {
@@ -3400,6 +4262,25 @@
           "kind"
         ],
         "title": "TripPlanCard"
+      },
+      "UpdateBookingStatusRequest": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "confirmed",
+              "cancelled"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "UpdateBookingStatusRequest"
       },
       "UserProfileResponse": {
         "properties": {
