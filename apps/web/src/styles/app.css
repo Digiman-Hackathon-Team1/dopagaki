@@ -15263,3 +15263,20 @@ html[lang="ko"] .ti-qna-answer {
   background: var(--color-select);
   color: var(--color-on-select);
 }
+
+/* 저장 탭: 이 기기에서 보낸 예약 요청 목록 */
+.mb-section { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 16px; }
+.mb-title { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; color: var(--color-ink, #1f2a6b); }
+.mb-count { font-size: 12px; color: var(--mauve-11); font-weight: 600; }
+.mb-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.mb-item { width: 100%; display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; text-align: left; border-radius: 14px; background: var(--color-paper); border: 1px solid rgba(31, 42, 107, 0.08); cursor: pointer; font: inherit; color: inherit; }
+.mb-item:disabled { cursor: default; }
+.mb-item:focus-visible { outline: 2px solid rgba(194, 41, 138, 0.5); outline-offset: 2px; }
+.mb-item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mb-name { font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-status { flex: none; font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(194, 41, 138, 0.1); color: #a3216f; }
+.mb-status.is-confirmed { background: rgba(22, 128, 80, 0.12); color: #136c43; }
+.mb-status.is-cancelled { background: rgba(31, 42, 107, 0.08); color: var(--mauve-11); }
+.mb-menus { font-size: 13px; }
+.mb-meta { font-size: 12px; color: var(--mauve-11); }
+.mb-note { margin: 0; font-size: 11.5px; color: var(--mauve-11); }

@@ -55,6 +55,17 @@ class BookingReceipt(ApiModel):
     id: int
     status: BookingStatus
     total_krw: int
+    guest_token: str | None = Field(
+        default=None,
+        description="손님이 이 예약 상태를 다시 조회할 때 쓰는 토큰. 백오피스가 설정되지 않았으면 null",
+    )
+
+
+class GuestBookingStatus(ApiModel):
+    """손님이 자기 예약 상태를 확인할 때 돌려주는 값. 개인정보는 넣지 않는다."""
+
+    id: int
+    status: BookingStatus
 
 
 class BookingList(ApiModel):

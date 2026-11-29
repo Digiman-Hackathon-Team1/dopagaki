@@ -16,6 +16,7 @@ import {
 import { getClinicAiRating } from '@/lib/ai-rating.ts';
 import { isNewClinic } from '@/data/brand-reviews.ts';
 import { SvgIcon } from '@/components/SvgIcon.tsx';
+import { MyBookingsSection } from '@/components/MyBookingsSection.tsx';
 
 export const SAVED_BUNDLE_MODE = '__saved_bundle__';
 
@@ -301,6 +302,15 @@ export function SavedClinicsView({
           </div>
         )}
       </header>
+
+      <MyBookingsSection
+        lang={lang}
+        dataset={dataset}
+        onOpenClinic={(placeId, menuIds) => {
+          onHaptic();
+          onOpenClinic(placeId, menuIds);
+        }}
+      />
 
       {savedPlaces.length === 0 ? (
         <div className="sv-empty">
