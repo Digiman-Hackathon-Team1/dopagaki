@@ -808,6 +808,23 @@ export function parseRoute(pathname: string, basePath: string): RouteMatch {
   return { view: 'home', clinicId: null };
 }
 
+export const ASIDE_QR_MENU_ID = 'rejuran-2cc';
+
+/**
+ * PC 좌측 QR 카드 전용 고정 URL.
+ * 어떤 탭(순위·시술정보·AI 상담·저장·병원 상세)이나 시술로 이동해도
+ * 항상 순위 탭의 리쥬란 2cc 화면으로 열리도록 고정한다.
+ */
+export function buildAsideRejuranQrUrl(origin: string, basePath: string, lang: Lang): string {
+  const safeBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
+  const url = new URL(safeBase, origin);
+  const p = new URLSearchParams();
+  p.set('lang', lang);
+  p.set('menu', ASIDE_QR_MENU_ID);
+  url.search = p.toString();
+  return url.toString();
+}
+
 export function buildClinicUrl(
   origin: string,
   basePath: string,

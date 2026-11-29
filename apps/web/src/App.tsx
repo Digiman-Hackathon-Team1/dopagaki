@@ -19,6 +19,7 @@ import type {
 } from '@/types.ts';
 import {
   buildRankedRows,
+  hasMeaningfulLocationChange,
   isPointInSouthKorea
 } from '@/lib/calc.ts';
 import { readSiteLanguage, saveSiteLanguage } from '@/lib/site-language';
@@ -26,6 +27,7 @@ import { getCopy } from '@/lib/i18n.ts';
 import { triggerHaptic } from '@/lib/fluid.ts';
 import { createBrandDopamineBurst } from '@/components/dopamine-burst.ts';
 import {
+  buildAsideRejuranQrUrl,
   buildClinicUrl,
   detectAppBasePath,
   getMenuPickerLabel,
@@ -154,6 +156,14 @@ function saveCachedUserLocation(coords: GeoPoint): void {
   }
 }
 
+function clearCachedUserLocation(): void {
+  try {
+    sessionStorage.removeItem(SESSION_LOC_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 function parseHomeQuery(search: string) {
   const params = new URLSearchParams(search);
   const langParam = params.get('lang');
@@ -266,8 +276,13 @@ export function App() {
   const [clinicFocusCalc, setClinicFocusCalc] = useState<boolean>(false);
 
   const [userLocation, setUserLocation] = useState<GeoPoint | null>(() => loadCachedUserLocation());
+  const userLocationRef = useRef<GeoPoint | null>(userLocation);
+  userLocationRef.current = userLocation;
   const [locatingUser, setLocatingUser] = useState<boolean>(false);
   const locatingRef = useRef(false);
+  const pendingLocateToastRef = useRef(false);
+  const gpsGrantedRef = useRef(false);
+  const watchIdRef = useRef<number | null>(null);
 
   const [activeClinicId, setActiveClinicId] = useState<string | null>(() => {
     if (initialRoute.view === 'clinic' && initialRoute.clinicId) {
@@ -403,10 +418,45 @@ export function App() {
     }
   }, [computeCurrentUrl, activeClinicId]);
 
+  const startLocationWatch = useCallback(() => {
+    if (
+      watchIdRef.current !== null ||
+      !('geolocation' in navigator) ||
+      typeof navigator.geolocation.watchPosition !== 'function'
+    ) {
+      return;
+    }
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        const coords: GeoPoint = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude
+        };
+        gpsGrantedRef.current = true;
+        if (hasMeaningfulLocationChange(userLocationRef.current, coords)) {
+          userLocationRef.current = coords;
+          setUserLocation(coords);
+          saveCachedUserLocation(coords);
+        }
+      },
+      () => {
+        // Keep last valid fix on transient watch errors; explicit taps still re-fetch.
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 10000
+      }
+    );
+  }, []);
+
   const requestUserLocation = useCallback(
-    (options: { silent?: boolean } = {}) => {
-      const { silent = false } = options;
-      if (locatingRef.current) return;
+    (options: { silent?: boolean; fresh?: boolean } = {}) => {
+      const { silent = false, fresh = false } = options;
+      if (locatingRef.current) {
+        if (!silent) pendingLocateToastRef.current = true;
+        return;
+      }
       const copy = getCopy(lang);
       if (!('geolocation' in navigator)) {
         if (!silent) showToast(copy.toastLocateUnsupported);
@@ -414,6 +464,7 @@ export function App() {
       }
 
       locatingRef.current = true;
+      pendingLocateToastRef.current = !silent;
       setLocatingUser(true);
 
       navigator.geolocation.getCurrentPosition(
@@ -422,13 +473,21 @@ export function App() {
             lat: pos.coords.latitude,
             lng: pos.coords.longitude
           };
+          const shouldToast = pendingLocateToastRef.current;
           locatingRef.current = false;
+          pendingLocateToastRef.current = false;
           setLocatingUser(false);
-          setUserLocation(coords);
-          saveCachedUserLocation(coords);
+          gpsGrantedRef.current = true;
+          startLocationWatch();
+
+          if (shouldToast || hasMeaningfulLocationChange(userLocationRef.current, coords)) {
+            userLocationRef.current = coords;
+            setUserLocation(coords);
+            saveCachedUserLocation(coords);
+          }
 
           const inKorea = isPointInSouthKorea(coords);
-          if (!silent) {
+          if (shouldToast) {
             const liveCopy = getCopy(lang);
             if (!inKorea) {
               showToast(
@@ -461,9 +520,25 @@ export function App() {
           }
         },
         (err) => {
+          const shouldToast = pendingLocateToastRef.current;
           locatingRef.current = false;
+          pendingLocateToastRef.current = false;
           setLocatingUser(false);
-          if (!silent) {
+          if (err.code === err.PERMISSION_DENIED) {
+            gpsGrantedRef.current = false;
+            if (
+              watchIdRef.current !== null &&
+              'geolocation' in navigator &&
+              typeof navigator.geolocation.clearWatch === 'function'
+            ) {
+              navigator.geolocation.clearWatch(watchIdRef.current);
+              watchIdRef.current = null;
+            }
+            userLocationRef.current = null;
+            setUserLocation(null);
+            clearCachedUserLocation();
+          }
+          if (shouldToast) {
             const liveCopy = getCopy(lang);
             if (err.code === err.PERMISSION_DENIED) {
               showToast(liveCopy.toastLocateDenied);
@@ -475,11 +550,11 @@ export function App() {
         {
           enableHighAccuracy: true,
           timeout: 10000,
-          maximumAge: 60000
+          maximumAge: fresh ? 0 : 15000
         }
       );
     },
-    [lang, menuId, krwPer100Jpy, includeVat, showToast]
+    [lang, menuId, krwPer100Jpy, includeVat, showToast, startLocationWatch]
   );
 
   useEffect(() => {
@@ -506,11 +581,41 @@ export function App() {
         // Keep bundled Naver FX snapshot
       });
 
-    if (!userLocation && 'geolocation' in navigator) {
-      requestUserLocation({ silent: true });
+    // sessionStorage 캐시가 있어도 진입 시 항상 최신 GPS 좌표를 백그라운드로 갱신한다.
+    if ('geolocation' in navigator) {
+      requestUserLocation({ silent: true, fresh: true });
     }
     return () => {
       cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        'geolocation' in navigator &&
+        (gpsGrantedRef.current || userLocationRef.current)
+      ) {
+        requestUserLocation({ silent: true, fresh: true });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [requestUserLocation]);
+
+  useEffect(() => {
+    return () => {
+      if (
+        watchIdRef.current !== null &&
+        'geolocation' in navigator &&
+        typeof navigator.geolocation.clearWatch === 'function'
+      ) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
     };
   }, []);
 
@@ -552,21 +657,11 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Desktop side panel: fixed QR pointing to the initial Rejuran home page
-  // so clicking treatments or filters never causes the QR code to flicker or change.
+  // Desktop side panel: always generate a fixed QR pointing to the Ranking tab's Rejuran 2cc view,
+  // regardless of active tab, selected treatment, clinic detail, or initial viewport width.
   useEffect(() => {
-    if (!window.matchMedia('(min-width: 960px)').matches) return;
     let cancelled = false;
-    const fixedHomeUrl = buildHomeUrl({
-      lang,
-      menuId: 'rejuran-2cc',
-      area: 'all',
-      sort: 'savings',
-      traitFilters: [],
-      includeVat: true,
-      japaneseOnly: false,
-      searchQuery: ''
-    });
+    const fixedHomeUrl = buildAsideRejuranQrUrl(window.location.origin, APP_BASE_PATH, lang);
     void QRCode.toDataURL(fixedHomeUrl, {
       margin: 1,
       width: 240,
@@ -975,7 +1070,12 @@ export function App() {
               </p>
             </div>
             <div className="app-aside-qr-frame">
-              <img src={asideQr} alt={isJa ? 'このページのQRコード' : '이 페이지 QR 코드'} width={104} height={104} />
+              <img
+                src={asideQr}
+                alt={isJa ? 'ランキング（リジュラン2cc）QRコード' : '순위(리쥬란 2cc) QR 코드'}
+                width={104}
+                height={104}
+              />
             </div>
           </div>
         )}
@@ -1098,7 +1198,7 @@ export function App() {
               savedPlan={savedClinicPlans[activeClinicPlace.id] ?? null}
               backTo={lastMainTabRef.current}
               focusBundleEditor={clinicFocusCalc}
-              onRequestLocation={() => requestUserLocation({ silent: false })}
+              onRequestLocation={() => requestUserLocation({ silent: false, fresh: true })}
             />
           </div>
         ) : activeTab === 'info' ? (
@@ -1289,15 +1389,10 @@ export function App() {
                             setSort(nextSort);
                           }
                           if (nextSort === 'distance') {
-                            if (!userLocation) {
-                              requestUserLocation({ silent: false });
-                            } else if (!isPointInSouthKorea(userLocation)) {
-                              showToast(
-                                isJa
-                                  ? '現在海外にいるため距離を非表示にしています（韓国到着後に表示）'
-                                  : '현재 해외 위치라 거리를 숨겼어요 (한국 도착 후 자동 표시)'
-                              );
+                            if (sort === 'distance') {
+                              triggerHaptic(6);
                             }
+                            requestUserLocation({ silent: false, fresh: true });
                           }
                         }}
                         className="mp-ink-pill"
